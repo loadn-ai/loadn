@@ -52,7 +52,8 @@ class FakeEngine:
         self.submitted: list[tuple[str, str]] = []
         self.steered: list[tuple[str, str]] = []
 
-    async def submit(self, sid, text, mode="foreground", attachments=None):
+    async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
         self.submitted.append((sid, text))
         return 1
 

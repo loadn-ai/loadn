@@ -330,7 +330,8 @@ class _FakeTGForNew:
 
 
 class _FakeEngineCh:
-    async def submit(self, sid, text, mode="foreground", attachments=None):
+    async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
         return 1
 
     def steer_if_running(self, sid, text):

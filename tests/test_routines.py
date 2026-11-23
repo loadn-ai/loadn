@@ -20,7 +20,8 @@ class FakeEngine:
         self.submitted = []
         self.published = []
 
-    async def submit(self, sid, text, mode="foreground", attachments=None):
+    async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
         self.submitted.append((sid, text))
         return 1
 

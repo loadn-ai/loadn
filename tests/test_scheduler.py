@@ -439,7 +439,8 @@ async def test_r3_fire_claim_prevents_storm(sched, client, monkeypatch):
     from loadn_webui.util import iso
 
     class _BoomEngine:
-        async def submit(self, sid, text, mode="foreground", attachments=None):
+        async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
             raise OSError("磁盘满（模拟）")
 
     jid = _make_job(None, iso(), kind="new_session", title="孤儿风暴",
@@ -513,7 +514,8 @@ async def test_r6_one_shot_failure_pauses_visible(client, monkeypatch):
     from loadn_webui.util import iso
 
     class _BoomEngine:
-        async def submit(self, sid, text, mode="foreground", attachments=None):
+        async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
             raise OSError("磁盘满（模拟）")
 
     r = await client.post("/api/sessions", json={"title": "单次失败可见"})

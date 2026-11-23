@@ -394,7 +394,8 @@ class _FakeEngine:
     def __init__(self):
         self.submitted = []
 
-    async def submit(self, sid, text, mode="foreground", attachments=None):
+    async def submit(self, sid, text, mode="foreground", attachments=None,
+                      no_plan: bool = False):
         self.submitted.append((sid, text))
         return 1
 
