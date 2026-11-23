@@ -16,6 +16,7 @@ from loadn_webui import db as db_mod
 from loadn_webui.engine import (
     Engine,
     _parse_plan_block,
+    _plan_auto_needs,
     _plan_should_trigger,
 )
 
@@ -280,3 +281,41 @@ async def test_auto_mode_first_message_plans_only_when_worth_it(client, monkeypa
     await _wait_turn_done(sid2)
     with db_mod.conn() as c:
         assert db_mod.kv_get(c, f"plan:{sid2}") is None        # 轻量直接执行
+
+
+# ------------------------------------------- 自动档判定矩阵（2026-11-23 修正）
+
+def test_auto_needs_matrix():
+    """强任务动词在句子主干（前 18 字）优先于「≤16 字」字数门——复盘实证
+    的生产漏判样本全部回收；追问形态与轻指令仍不触发；原规则项回归不丢。
+    生产回归：近 30 天 69 条首任务通过率 57% → 76%，新增触发逐条为重任务。"""
+    yes = [
+        # 复盘实证漏判样本（生产首任务，原判定全漏）
+        "为我调研开源代码安全审计工具",                  # 13 字：字数门让位
+        "为我全面对比北京十七中赛洛城校区和哈尔滨阿城一中的教学质量，升学率等等",
+        "给我深度调研一下这个东西值不值得买",             # 16 字
+        "调用背调skill，为我全面深度调研微信号是woldywei的这个人，输出完整调研报告。",
+        "为我全网详细调研 222.141.155.54 和 222.141.154.150 这两个IP",
+        "为我认真分析 /data/code/quantseek/ 这块的代码，我将基于这个项目继续",
+        # 原规则保留项
+        "实现登录页面并搭建数据库，然后写测试",
+        "1. 生成报告\n2. 导出 excel",
+        "做一个带登录和图表导出功能的管理后台",
+        "排查登录偶发失败的问题，需要先看日志再定位原因",
+        "investigate why the login flow fails on safari",  # 英文 ≥5 词
+        "实" * 160,
+    ]
+    no = [
+        "", "在吗", "你好", "继续", "谢谢",
+        "上次那个调研做完了吗",              # 强动词 + 追问形态 → 不触发
+        "你调研用的什么工具",
+        "把这段翻译成英文",                  # 单动作短指令
+        "写个报告",
+        "/data/code/grinpet 报错，为我修复",  # 短修复直接做
+        "Fix the typo",                      # 英文 3 词
+        "我要使用AI写小说，你给我看看性价比最高的模型，1亿token多少钱",
+    ]
+    for t in yes:
+        assert _plan_auto_needs(t) is True, f"应触发: {t[:30]}"
+    for t in no:
+        assert _plan_auto_needs(t) is False, f"不应触发: {t[:30]}"

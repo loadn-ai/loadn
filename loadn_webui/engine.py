@@ -259,22 +259,47 @@ _PLAN_AUTO_STRUCT = ("然后", "接着", "其次", "最后", "先", "再", "并�
                      "同时", "以及", "步骤", "流程", "第一步", "整体", "一套")
 _PLAN_AUTO_FEATURES = ("登录", "页面", "列表", "接口", "数据库", "文档", "报告",
                        "图表", "搜索", "权限", "前端", "后端", "测试", "模块",
-                       "方案", "系统", "平台", "管线", "面板")
+                       "方案", "系统", "平台", "管线", "面板",
+                       "代码", "仓库", "项目", "脚本")
+# 强任务动词（产出物重：研究/实现/改造类）。出现在句子主干（前 18 字）且
+# 非追问形态 = 任务指派，**优先于「≤16 字=轻指令」的字数门**。复盘实证：
+# 「为我调研开源代码安全审计工具」13 字被字数门否掉，而它正是平台最常见
+# 的深度研究形态；字数与任务复杂度无关，动词才是。
+_PLAN_AUTO_STRONG = ("调研", "深度研究", "复盘", "审计", "对比", "评估", "评测",
+                     "重构", "迁移", "实现", "开发", "构建", "搭建", "设计",
+                     "改造", "接入", "集成", "移植")
+# 追问/催进度形态：对已完成或既有工作的追问，不是新任务（强动词让位）
+_PLAN_AUTO_FOLLOWUP_RE = re.compile(
+    r"(了吗|了没|做完|完成没|进度|怎么样|如何|结果呢|好了没|用什么|用的什么|是什么)")
+# 英文任务动词（词边界）：信息密度高，配合「≥5 个单词」防短指令误伤
+_PLAN_AUTO_EN_RE = re.compile(
+    r"\b(implement\w*|build\w*|develop\w*|design\w*|refactor\w*|migrat\w*|"
+    r"integrat\w*|investigat\w*|research\w*|analyz\w*|analys\w*|review\w*|"
+    r"compar\w*|audit\w*|optimi[sz]\w*|create)\b", re.IGNORECASE)
 
 
 def _plan_auto_needs(text: str) -> bool:
     """plan_mode=2（自动）的任务形态判定（rev23）：任务文本是否值得先规划。
 
     纯启发式（零 token、零依赖——submit 同步路径必须快）：
+    ⓪强任务动词在句子主干（前 18 字）且非追问形态 → 规划（字数门让位）；
     ①极短输入（≤16 字）＝寒暄/追问/轻指令，直接执行；
     ②超长输入（≥160 字）自带上下文与多要求，先规划；
-    ③结构信号（编号列表/多段）+ 动作动词 → 规划；
-    ④多动作/多特性名词（做 A 且做 B、带登录和导出）→ 规划；
-    ⑤单个动作的常规短指令 → 直接执行（一步能做完的事先规划是打扰）。"""
+    ③英文任务：含实现/研究类动词且 ≥5 个单词 → 规划；
+    ④结构信号（编号列表/多段）+ 动作动词 → 规划；
+    ⑤多动作/多特性名词（做 A 且做 B、带登录和导出）→ 规划；
+    ⑥动词 + 领域名词 + 中等长度（≥24 字，如「排查登录偶发失败…」）→ 规划；
+    ⑦单个动作的常规短指令 → 直接执行（一步能做完的事先规划是打扰）。"""
     t = (text or "").strip()
+    strong_early = any(k in t[:18] for k in _PLAN_AUTO_STRONG)
+    if strong_early and not _PLAN_AUTO_FOLLOWUP_RE.search(t):
+        return True
     if len(t) <= 16:
         return False
     if len(t) >= 160:
+        return True
+    if (len(t.split()) >= 5 and _PLAN_AUTO_EN_RE.search(t)
+            and sum(1 for ch in t if ch.isascii()) * 2 >= len(t)):
         return True
     acts = sum(1 for k in _PLAN_AUTO_ACTIONS if k in t)
     struct_kw = sum(1 for k in _PLAN_AUTO_STRUCT if k in t)
@@ -285,6 +310,8 @@ def _plan_auto_needs(text: str) -> bool:
     if acts >= 2:
         return True
     if acts >= 1 and (struct_kw >= 1 or feats >= 2 or len(t) >= 48):
+        return True
+    if acts >= 1 and feats >= 1 and len(t) >= 24:
         return True
     return False
 
