@@ -88,6 +88,8 @@ EXPECTED = [
     ("/api/org/employees", "post"),
     ("/api/org/employees/{emp_id}", "delete,patch"),
     ("/api/org/init", "post"),
+    ("/api/org/mention", "post"),
+    ("/api/org/mention-list", "get"),
     ("/api/org/pool", "get"),
     ("/api/org/pool/{tid}", "delete"),
     ("/api/org/recruit", "post"),
