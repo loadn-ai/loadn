@@ -281,3 +281,84 @@ def test_r3_sweep_expired_clears_zombies(tmp_path):
     assert decided, "清扫须补 decided_at（P8 时间轴残缺根因）"
     assert ap.status(fresh["id"])["status"] == "pending"   # 未过期不动
     assert ap.sweep_expired() == 0                          # 幂等
+
+
+# ------------------------------------------- 批准即注码（2026-11-23 复盘落地）
+
+async def _wait_turns_settled(sid: str, timeout_s: float = 20.0):
+    """等会话 turn 全部终态（注入的通知会真跑一轮 fake claude）。"""
+    import asyncio
+
+    from loadn_webui import db as db_mod
+    t0 = asyncio.get_running_loop().time()
+    while asyncio.get_running_loop().time() - t0 < timeout_s:
+        with db_mod.conn() as c:
+            rows = c.execute("SELECT status FROM turns WHERE session_id=?",
+                             (sid,)).fetchall()
+        if rows and not any(r["status"] in ("queued", "running") for r in rows):
+            return rows
+        await asyncio.sleep(0.15)
+    raise TimeoutError("注入的通知 turn 未终态")
+
+
+async def test_web_approve_injects_code_into_session(client, sid):
+    """Web 批准 → 确认码由平台自动注回会话，agent 不必等用户手工抄码。
+    此前码只在浏览器卡片上：生产实测批准→执行 p50=64s，agent 等不到码
+    就重新发起（同动作最多 6 次）。"""
+    from loadn_webui import db as db_mod
+    a = approve.create(sid, "mail_send", {"to": "a@x.com", "subject": "s"})
+    r = await client.post(f"/api/approvals/{a['id']}/decide",
+                          json={"approve": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["code"]) == 6 and body["injected"] is True
+    with db_mod.conn() as c:
+        msgs = [m["content"] for m in db_mod.list_messages(c, sid)
+                if m["role"] == "user"]
+    assert any("【平台通知·审批 #" in m and f"--confirm {body['code']}" in m
+               for m in msgs), "确认码须以平台通知形式注回会话"
+    # 码仍是一次性的：注回不改变 consume 语义
+    ok = approve.consume(sid, "mail_send", {"to": "a@x.com", "subject": "s"},
+                         body["code"])
+    assert ok["ok"]
+    again = approve.consume(sid, "mail_send", {"to": "a@x.com", "subject": "s"},
+                            body["code"])
+    assert not again["ok"]
+    await _wait_turns_settled(sid)
+
+
+async def test_deny_and_codeless_actions_not_injected(client, sid):
+    """否定路径：否决不注入；出网类（裁决即生效、无确认码）不注入。"""
+    from loadn_webui import db as db_mod
+    a = approve.create(sid, "mail_send", {"to": "b@x.com", "subject": "s"})
+    r = await client.post(f"/api/approvals/{a['id']}/decide",
+                          json={"approve": False})
+    assert r.json()["ok"] and r.json()["injected"] is False
+    e = approve.create(sid, "egress", {"host": "example.com"})
+    r2 = await client.post(f"/api/approvals/{e['id']}/decide",
+                           json={"approve": True})
+    assert r2.json()["status"] == "executed" and r2.json()["injected"] is False
+    with db_mod.conn() as c:
+        n = c.execute(
+            "SELECT count(*) FROM messages WHERE session_id=? AND role='user'"
+            " AND content LIKE '【平台通知·审批 #%'", (sid,)).fetchone()[0]
+    assert n == 0
+
+
+async def test_inject_failure_keeps_approval_and_reports(client, sid, monkeypatch):
+    """注入失败不回滚批准（已生效）：injected=False，码仍在响应里供手工转述。"""
+    from loadn_webui import engine as eng_mod
+
+    async def _boom(*a, **k):
+        raise RuntimeError("模拟：会话队列故障")
+
+    monkeypatch.setattr(eng_mod.ENGINE, "steer_if_running",
+                        lambda *a, **k: None)
+    monkeypatch.setattr(eng_mod.ENGINE, "submit", _boom)
+    a = approve.create(sid, "mail_send", {"to": "c@x.com", "subject": "s"})
+    r = await client.post(f"/api/approvals/{a['id']}/decide",
+                          json={"approve": True})
+    body = r.json()
+    assert body["ok"] and body["status"] == "approved"
+    assert len(body["code"]) == 6 and body["injected"] is False
+    assert approve.status(a["id"])["status"] == "approved"

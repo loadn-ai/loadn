@@ -241,7 +241,11 @@ def decide(aid: int, approve: bool, by: str = "user") -> dict:
                 if not host:
                     return {"ok": False, "status": "pending",
                             "error": "params.host 非法，未生效"}
-                ttl = int(params.get("ttl_s") or egress_grants.DEFAULT_TTL_S)
+                # 未带 ttl_s → 0，交由 grant() 取其模块默认（配置+钳制）。
+                # 原写法 egress_grants.DEFAULT_TTL_S 属性不存在（存量笔误）：
+                # 唯一生产创建方 egress_proxy 恒带 ttl_s 故潜伏；其余调用方
+                # 不带 ttl_s 时批准即 AttributeError 500、审批卡 pending 到过期
+                ttl = int(params.get("ttl_s") or 0)
                 g = egress_grants.grant(row["sid"], host, ttl, approval_id=aid)
                 c.execute("UPDATE approvals SET status='executed', decided_at=?,"
                           " decided_by=?, executed_at=? WHERE id=?",

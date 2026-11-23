@@ -483,7 +483,8 @@ class Engine:
 
     # ------------------------------------------------------------ 提交
     async def submit(self, sid: str, text: str, mode: str = "foreground",
-                     attachments: list[dict] | None = None) -> int:
+                     attachments: list[dict] | None = None,
+                     *, no_plan: bool = False) -> int:
         text = (text or "").strip()
         if not text:
             raise ValueError("消息不能为空")
@@ -527,7 +528,10 @@ class Engine:
             # 2=自动（判定过 + _plan_auto_needs 任务形态值得规划才进）。
             # kv planq 记 tid+任务原文（_run_turn 换 wrap prompt；消息流保持
             # 用户原文）。未裁决计划在场时新消息=修订 → 覆盖再进 plan 轮。
-            _pm = int(qsess["plan_mode"] or 0)
+            # no_plan：平台通知（审批码注回/定时唤醒等）不是用户新任务，
+            # 不参与规划判定——否则「自动」档下长通知文本（唤醒包装 ≥160 字）
+            # 必进 plan 轮，值守/巡检会话被规划轮劫持
+            _pm = 0 if no_plan else int(qsess["plan_mode"] or 0)
             if _pm and _plan_should_trigger(c, sid) \
                     and (_pm == 1 or _plan_auto_needs(text)):
                 db_mod.kv_set(c, f"planq:{sid}",

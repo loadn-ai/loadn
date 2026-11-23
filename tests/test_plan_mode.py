@@ -192,3 +192,28 @@ async def test_harvest_plan_block_and_fallback(client, eng):
     e._maybe_harvest_plan(sid, 999, "```plan\n{}\n```")
     with db_mod.conn() as c:
         assert json.loads(db_mod.kv_get(c, f"plan:{sid}"))["turn_id"] == 100
+
+
+# ------------------------------------------- no_plan：平台通知不参与规划判定
+
+async def test_submit_no_plan_skips_planning(client, eng):
+    """对赌（2026-11-23）：平台通知（审批码注回/定时唤醒）带 no_plan 投递时，
+    即使会话开「一律规划」档（mode=1，本应免任务形态判定直接进 plan 轮）
+    也不进——否则默认「自动」档上线后，带对账包装的唤醒消息（≥160 字）
+    必进 plan 轮，值守/巡检会话被规划轮劫持。"""
+    sid = await _mk_session(client)
+    await client.patch(f"/api/sessions/{sid}", json={"plan_mode": 1})
+    text = "实现登录页面并搭建数据库"
+    await eng.submit(sid, text, mode="background", no_plan=True)
+    with db_mod.conn() as c:
+        assert db_mod.kv_get(c, f"planq:{sid}") is None      # 未进 plan 轮
+    await _wait_turn_done(sid)
+    # 对照组：同会话同文本不带 no_plan → 进 plan 轮（回拨 finished_at 过资格门）
+    with db_mod.conn() as c:
+        db_mod.kv_del(c, f"todos:{sid}")
+        c.execute("UPDATE turns SET finished_at='2000-01-01T00:00:00+00:00'"
+                  " WHERE session_id=?", (sid,))
+    await eng.submit(sid, text, mode="background")
+    with db_mod.conn() as c:
+        assert db_mod.kv_get(c, f"planq:{sid}") is not None  # 进了 plan 轮
+    await _wait_turn_done(sid, min_turns=2)

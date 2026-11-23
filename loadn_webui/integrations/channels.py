@@ -304,13 +304,15 @@ class ChannelsService:
                               (row["owner_id"], sid))
         return sid
 
-    def _submit(self, sid: str, text: str, chat_id: str = "") -> None:
+    def _submit(self, sid: str, text: str, chat_id: str = "",
+                no_plan: bool = False) -> None:
         """投递用户消息（ENGINE.submit 是协程——经主 loop 线程安全调度）。
 
         六轮修 B8：拒收（全局熔断 KILL_ALL/canary 锁）回执用户——原
-        future 结果无人取，熔断期间 Telegram 消息静默消失无提示。"""
+        future 结果无人取，熔断期间 Telegram 消息静默消失无提示。
+        no_plan：平台通知（审批码注回）不参与规划判定。"""
         import asyncio
-        coro = self.engine.submit(sid, text, mode="background")
+        coro = self.engine.submit(sid, text, mode="background", no_plan=no_plan)
 
         def _report(fut) -> None:
             try:
@@ -511,7 +513,7 @@ class ChannelsService:
         st = self.engine.steer_if_running(sid, text)
         if st is None:
             log.info("渠道审批码注入：会话 %s 未在跑，转为后台新 turn", sid)
-            self._submit(sid, text)
+            self._submit(sid, text, no_plan=True)
 
 
 _SERVICE: dict = {}

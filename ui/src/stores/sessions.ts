@@ -249,7 +249,10 @@ interface Store {
   loadSessions: () => Promise<void>;
   loadMeta: () => Promise<void>;
   loadApprovals: () => Promise<void>;
-  decideApproval: (id: number, approve: boolean) => Promise<string | null>;
+  /** 裁决：批准时返回一次性明文码 + 是否已由平台自动注回会话（旧服务端
+   *  无 injected 字段=未自动送达，卡片提示手工转述） */
+  decideApproval: (id: number, approve: boolean) =>
+    Promise<{ code: string; injected: boolean } | null>;
   loadTimeline: () => Promise<void>;
   loadArtifacts: () => Promise<void>;
   openSession: (sid: string) => Promise<void>;
@@ -390,15 +393,19 @@ export const useStore = create<Store>((set, get) => ({
     if (action === 'approve') void get().resync();
   },
 
-  async decideApproval(id: number, approve: boolean): Promise<string | null> {
+  async decideApproval(id: number, approve: boolean):
+      Promise<{ code: string; injected: boolean } | null> {
     try {
-      const d = await api<{ ok: boolean; code?: string; status: string; error?: string }>(
+      const d = await api<{ ok: boolean; code?: string; status: string; error?: string;
+                            injected?: boolean }>(
         `/api/approvals/${id}/decide`, { method: 'POST', body: JSON.stringify({ approve }) });
       await get().loadApprovals();
       // 六轮修 A6：ok:false 业务失败（host 非法/并发窗口/非 pending）原先
       // 静默——卡片滞留 pending 用户反复点无效。alert 真实原因
       if (!d.ok) alert(`裁决未生效：${d.error || d.status}`);
-      return d.code ?? null;      // 批准时一次性明文码（给用户转述给 agent）
+      // 批准时一次性明文码 + 是否已自动注回会话（批准即注码，2026-11-23
+      // 复盘：此前码只在卡片上，要用户手工抄码发给 agent）
+      return d.code ? { code: d.code, injected: !!d.injected } : null;
     } catch (e) {
       alert(String(e));
       return null;
@@ -448,7 +455,7 @@ export const useStore = create<Store>((set, get) => ({
     resetSseCursor(sid);
     set({ currentSid: sid, messages: [], foldedCount: 0,
           earlierCount: 0, loadingEarlier: false,
-          turns: [], artifacts: [], live: null,
+          turns: [], artifacts: [], live: null, approvals: [],
           sessionExtras: null, timeline: [], agents: [], subtasks: [],
           mainTab: 'chat', agentFilter: null, artifactScope: null, plan: null });
     localStorage.setItem('loadn_sid', sid);   // 刷新/重开恢复
@@ -497,6 +504,10 @@ export const useStore = create<Store>((set, get) => ({
     // SSE：实时事件（W0：一次性 ticket 连接 + 断流自动重新取票重连）
     set({ connected: false });
     void get().loadPlan();          // rev22：进会话补拉待裁决计划（SSE 只推增量）
+    // 审批补拉（2026-11-23 复盘）：SSE fresh 回放只含活跃 turn 的事件，而
+    // approval 事件不带 turn_id——此前进会话不补拉，pending 卡片不出现、
+    // 上一会话的审批列表残留
+    void get().loadApprovals();
     void connectSse(
       sid,
       (type, data) => handleEvent(set, get, sid, type, data),
@@ -558,7 +569,7 @@ export const useStore = create<Store>((set, get) => ({
     localStorage.removeItem('loadn_sid'); localStorage.removeItem('wd_sid');
     set({ es: null, connected: false, currentSid: null, sessionExtras: null,
           timeline: [], agents: [], subtasks: [], live: null, mainTab: 'chat',
-          agentFilter: null, artifactScope: null, plan: null });
+          agentFilter: null, artifactScope: null, plan: null, approvals: [] });
   },
 
   /** 前台恢复拉新（visibilitychange/focus 调用）。iOS PWA 后台冻结定时器与
@@ -574,6 +585,7 @@ export const useStore = create<Store>((set, get) => ({
     void get().loadSessions();
     const sid = get().currentSid;
     if (!sid) return;
+    void get().loadApprovals();   // 回前台补拉审批（断线窗口内的事件可能已过续传窗）
     (async () => {
       try {
         const d = await api<{ messages: MessageInfo[]; turns: TurnInfo[];

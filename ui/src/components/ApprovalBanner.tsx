@@ -12,6 +12,9 @@ export default function ApprovalBanner() {
   const decideApproval = useStore(s => s.decideApproval);
   const loadApprovals = useStore(s => s.loadApprovals);
   const [codes, setCodes] = useState<Record<number, string>>({});
+  // 批准即注码（2026-11-23 复盘）：平台已把码注回会话时卡片只做留底提示；
+  // 自动送达失败才需要用户手工转述（兜底通道不变）
+  const [injected, setInjected] = useState<Record<number, boolean>>({});
   const [alwaysMsg, setAlwaysMsg] = useState('');
 
   /** P10 三档窄化（七轮补 UI）：exact=仅此确切参数 / domain-action=此域名
@@ -79,8 +82,11 @@ export default function ApprovalBanner() {
           <div className="approval-actions">
             <button className="btn primary sm"
               onClick={async () => {
-                const code = await decideApproval(a.id, true);
-                if (code) setCodes(c => ({ ...c, [a.id]: code }));
+                const r = await decideApproval(a.id, true);
+                if (r?.code) {
+                  setCodes(c => ({ ...c, [a.id]: r.code }));
+                  setInjected(s => ({ ...s, [a.id]: r.injected }));
+                }
               }}>批准</button>
             <button className="btn sm"
               onClick={() => void decideApproval(a.id, false)}>拒绝</button>
@@ -113,12 +119,15 @@ export default function ApprovalBanner() {
             <span className="approval-summary">{a.summary}</span>
           </div>
           <div className="approval-code">
-            确认码 <b>{codes[a.id]}</b>（一次性）——请把此码发给 agent 执行；
-            10 分钟内有效，刷新页面后不可回显
+            {injected[a.id]
+              ? <>确认码 <b>{codes[a.id]}</b> 已自动发给 agent，无需手工转述
+                 （留作备用；10 分钟内有效）</>
+              : <>确认码 <b>{codes[a.id]}</b>（一次性）——自动送达失败，请把此码
+                 发给 agent 执行；10 分钟内有效，刷新页面后不可回显</>}
           </div>
           <div className="approval-actions">
             <button className="btn ghost sm" onClick={() => closeCode(a.id)}>
-              已发给 agent，关闭
+              关闭
             </button>
           </div>
         </div>
