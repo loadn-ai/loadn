@@ -21,11 +21,19 @@ export default function PlanCard() {
   const [answers, setAnswers] = useState<string[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  // 打回修改（2026-11-23 复盘）：写意见 → 作为消息发出 → 平台带着这一版计划
+  // 重新规划（版本号 +1）。此前修订只能自己在输入框组织措辞，卡上无入口。
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [revise, setRevise] = useState('');
+  const [revising, setRevising] = useState(false);
   useEffect(() => {
     setSteps((plan?.steps ?? []).map(text => ({ text, on: true })));
     setAnswers((plan?.questions ?? []).map(() => ''));
     setEditing(null);
     setCollapsed(false);
+    setReviseOpen(false);
+    setRevise('');
+    setRevising(false);                  // 新版计划到达：清「重新规划中」
   }, [plan]);
   if (!plan) return null;
   const fallback = !plan.steps.length && !!plan.raw;
@@ -41,6 +49,17 @@ export default function PlanCard() {
     }
     if (plan.questions.length && answeredN) opts.answers = answers;
     void useStore.getState().decidePlan('approve', opts);
+  };
+
+  /** 打回：修订意见走普通消息通道——未裁决计划在场时平台自动再进规划轮
+   *  （免任务形态判定，且把这一版计划带进修订轮提示）。 */
+  const doRevise = () => {
+    const text = revise.trim();
+    if (!text) return;
+    setRevise('');
+    setReviseOpen(false);
+    setRevising(true);
+    void useStore.getState().sendMessage(`【计划修订意见】${text}`);
   };
 
   const copyPlan = () => {
@@ -147,8 +166,29 @@ export default function PlanCard() {
           </button>
           <button className="btn ghost" disabled={busy}
                   onClick={() => void useStore.getState().decidePlan('abort')}>放弃</button>
-          <span className="plan-hint">要改计划？直接在输入框发修改意见——agent 会重新规划</span>
+          <button className="btn ghost" disabled={busy || revising}
+                  title="不批准：写下哪里要改，agent 会带着这一版计划重新规划"
+                  onClick={() => setReviseOpen(o => !o)}>打回修改</button>
+          <span className="plan-hint">要改计划？点「打回修改」写意见——agent 会带着上一版计划重新规划</span>
         </div>
+        {revising && (
+          <div className="plan-revising">已打回，正在按你的意见重新规划…（新计划会替换本卡）</div>
+        )}
+        {reviseOpen && !revising && (
+          <div className="plan-revise">
+            <textarea className="plan-revise-input" autoFocus value={revise}
+                      placeholder="要改哪里？例如：第 2 步改成用 Redis；补上回滚方案；先别动数据库"
+                      onChange={e => setRevise(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) doRevise();
+                      }} />
+            <div className="plan-revise-ops">
+              <button className="btn primary sm" disabled={busy || !revise.trim()}
+                      onClick={doRevise}>发送并重新规划</button>
+              <span className="plan-hint">Ctrl/⌘+Enter 发送</span>
+            </div>
+          </div>
+        )}
       </>}
     </div>
   );

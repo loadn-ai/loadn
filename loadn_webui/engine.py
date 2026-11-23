@@ -316,6 +316,19 @@ def _plan_auto_needs(text: str) -> bool:
     return False
 
 
+def _plan_round_prompt(base: str, pq: dict) -> str:
+    """plan 轮提示组装（纯函数，可单测）。修订轮（pq.prev 在场）：把未批准
+    的上一版计划置于最前，要求逐条回应修订意见后输出**完整新版**（不是只
+    给改动点）；再套规划模板。"""
+    prev = str((pq or {}).get("prev") or "")
+    if prev:
+        base = ("【上一版计划（用户未批准，要求修订）】\n" + prev
+                + "\n\n【修订要求】针对下方用户的修订意见逐条回应后，输出"
+                "**完整的新版计划**（不是只给改动点）；意见未涉及的部分保持"
+                "不变。\n\n" + base)
+    return _PLAN_PROMPT_TMPL.format(task=base)
+
+
 _PLAN_BLOCK_RE = re.compile(r"```plan\s*\n(.*?)\n```", re.DOTALL)
 
 
@@ -562,11 +575,17 @@ class Engine:
             # 不参与规划判定——否则「自动」档下长通知文本（唤醒包装 ≥160 字）
             # 必进 plan 轮，值守/巡检会话被规划轮劫持
             _pm = 0 if no_plan else int(qsess["plan_mode"] or 0)
+            # 未裁决计划在场 = 本条消息是对计划的修订（rev22 语义）：免任务
+            # 形态判定。rev23 自动档遗漏了这条路——「第二步改成用 Redis」这类
+            # 短修订意见被判「轻量」直接执行，绕过重新规划。
+            _prev_plan = (db_mod.kv_get(c, f"plan:{sid}") or None) if _pm else None
             if _pm and _plan_should_trigger(c, sid) \
-                    and (_pm == 1 or _plan_auto_needs(text)):
+                    and (_pm == 1 or _prev_plan or _plan_auto_needs(text)):
+                pq = {"tid": tid, "task": text}
+                if _prev_plan:
+                    pq["prev"] = _prev_plan[:8000]   # 上一版计划随修订轮带上下文
                 db_mod.kv_set(c, f"planq:{sid}",
-                              json.dumps({"tid": tid, "task": text},
-                                         ensure_ascii=False))
+                              json.dumps(pq, ensure_ascii=False))
             db_mod.update_session(c, sid)
             # 任务列表批：子任务排队也顶起父项目组（左侧项目组按最近活动
             # 序——此前子任务排队/完成都不碰 projects.updated_at，组在执行
@@ -780,7 +799,7 @@ class Engine:
             try:
                 _pq = json.loads(_pq_raw)
                 if _pq.get("tid") == tid:
-                    prompt = _PLAN_PROMPT_TMPL.format(task=prompt)
+                    prompt = _plan_round_prompt(prompt, _pq)
             except (ValueError, TypeError, KeyError):
                 pass
 

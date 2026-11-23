@@ -1478,6 +1478,13 @@ button.attach-chip:hover { border-color: color-mix(in srgb, var(--accent) 40%, v
   pre-wrap; max-height: 220px; overflow: auto; opacity: 0.8; }
 .plan-ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
 .plan-hint { font-size: var(--fs-md); opacity: 0.55; }
+.plan-revise { display: flex; flex-direction: column; gap: 6px; }
+.plan-revise-input { width: 100%; min-height: 68px; resize: vertical; font: inherit;
+  font-size: var(--fs-md); line-height: 1.55; padding: 6px 10px; color: inherit;
+  background: var(--panel); border: 1px solid var(--border, #444);
+  border-radius: var(--radius); }
+.plan-revise-ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plan-revising { font-size: var(--fs-md); opacity: 0.7; }
 
 .approval-card { border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: var(--radius); padding: 10px 12px; background:

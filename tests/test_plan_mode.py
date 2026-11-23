@@ -5,7 +5,8 @@
       GET /plan 读卡；POST /plan/decide approve → 步骤转 todos+投执行 turn，
       abort → 清账；修订=直接发新消息（不走 decide）
   防环：approve 后 todos 在场 → 执行轮不会被再拦进 plan 阶段
-业界反面教训（人类沦为批准机器）：默认关，用户显式开启。
+默认档取舍：rev22 默认关 → 2026-11-23 复盘反转为自动（新会话取
+CONFIG.plan.default_mode；测试树 conftest 显式关，见 engine 模块注释）。
 """
 import asyncio
 import json
@@ -14,9 +15,11 @@ import pytest_asyncio
 
 from loadn_webui import db as db_mod
 from loadn_webui.engine import (
+    _PLAN_PROMPT_TMPL,
     Engine,
     _parse_plan_block,
     _plan_auto_needs,
+    _plan_round_prompt,
     _plan_should_trigger,
 )
 
@@ -319,3 +322,47 @@ def test_auto_needs_matrix():
         assert _plan_auto_needs(t) is True, f"应触发: {t[:30]}"
     for t in no:
         assert _plan_auto_needs(t) is False, f"不应触发: {t[:30]}"
+
+
+# ------------------------------------------- 修订轮：免判定 + 带上一版计划（打回）
+
+def test_plan_round_prompt_pure():
+    """规划轮提示组装：修订轮把未批准的上一版计划置顶并要求逐条回应后
+    输出完整新版；非修订轮等于模板直套（回归不变）。"""
+    base = "第二步改成用 Redis"
+    plain = _plan_round_prompt(base, {"tid": 7, "task": base})
+    assert plain == _PLAN_PROMPT_TMPL.format(task=base)
+    rev = _plan_round_prompt(base, {"tid": 7, "task": base,
+                                    "prev": '{"goal": "g1", "steps": ["用文件存"]}'})
+    # 实际结构：模板头（标题+纪律）→「用户任务：」→ 上一版计划 → 修订要求 → 意见原文
+    assert rev.index("【规划模式——本轮只规划，禁止执行】") \
+        < rev.index("用户任务：") \
+        < rev.index("【上一版计划（用户未批准，要求修订）】") \
+        < rev.index("【修订要求】") < rev.rindex(base)
+    assert "用文件存" in rev and "完整的新版计划" in rev and base in rev
+    # prev 为空串/缺省/None 均按非修订轮处理
+    assert _plan_round_prompt(base, {"prev": ""}) == plain
+    assert _plan_round_prompt(base, {}) == plain
+    assert _plan_round_prompt(base, None) == plain
+
+
+async def test_revision_round_skips_shape_check_and_carries_prev(client, eng):
+    """对赌（rev23 自动档遗漏）：未裁决计划在场时，短修订意见本身会被判
+    「轻量」，但必须进规划轮（否则意见被当普通消息直接执行，绕过重新
+    规划）；且上一版计划随 planq 带入，收割后版本号递增。"""
+    sid = await _mk_session(client)
+    await client.patch(f"/api/sessions/{sid}", json={"plan_mode": 2})
+    note = "第二步改成用 Redis"
+    assert _plan_auto_needs(note) is False            # 对赌前提：单看文本不触发
+    with db_mod.conn() as c:
+        db_mod.kv_set(c, f"plan:{sid}", json.dumps(
+            {"goal": "做缓存", "steps": ["用文件存"], "files": [], "risks": [],
+             "questions": [], "task": "做缓存", "turn_id": 1, "revision": 1},
+            ensure_ascii=False))
+    tid = await eng.submit(sid, note, mode="background")
+    with db_mod.conn() as c:
+        pq = json.loads(db_mod.kv_get(c, f"planq:{sid}"))     # 进了规划轮
+        assert pq["tid"] == tid and "用文件存" in pq["prev"]
+    await _wait_turn_done(sid)
+    card = await _wait_plan_card(sid)
+    assert card["revision"] == 2 and card["turn_id"] == tid
