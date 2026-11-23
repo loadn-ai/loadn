@@ -62,6 +62,12 @@ os.environ["LOADN_CLAUDE_BIN"] = str(FAKE)
 # （旧品牌变量名兼容设置已随品牌清理批移除——统一 LOADN_CLAUDE_BIN）
 _FAKE_LOG = _HOME / "fake_argv.jsonl"
 os.environ["LOADN_FAKE_LOG"] = str(_FAKE_LOG)
+# 规划默认档（2026-11-23）：生产新会话默认 2=自动；测试树显式关——存量用例
+# 经 POST /api/sessions 建的会话若默认开自动档，消息会被规划轮劫持（prompt
+# 被换成规划模板）。规划行为由 tests/test_plan_mode.py 专项覆盖（自行设档）。
+from loadn_webui.config import CONFIG as _CFG  # noqa: E402
+
+_CFG.plan.default_mode = 0
 
 
 def _free_port() -> int:

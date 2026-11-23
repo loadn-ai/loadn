@@ -629,3 +629,22 @@ async def test_replace_same_label(client):
             " AND label=?", (sid, body["label"])).fetchall()
     assert [r["status"] for r in rows].count("paused") == 1  # 暂停意图保留
     assert len(rows) == 2                                    # 新行照建
+
+
+async def test_scheduled_wake_not_hijacked_by_planning(sched, client):
+    """定时唤醒不被规划轮劫持（2026-11-23）：会话开「一律规划」档（最严——
+    本应免任务形态判定直接进 plan 轮）时，唤醒投递带 no_plan，照常执行。
+    否则默认「自动」档上线后每次唤醒都进规划轮，值守/巡检停摆。"""
+    r = await client.post("/api/sessions", json={"title": "唤醒免规划"})
+    sid = r.json()["session"]["id"]
+    await client.patch(f"/api/sessions/{sid}", json={"plan_mode": 1})
+    from loadn_webui.util import iso
+    _make_job(sid, iso(), prompt="【例行巡检】检查各项指标并汇总。" * 12)
+    assert await sched.tick() == 1
+    await _wait_jobs_done(sched, sid, n_turns=1)
+    with db_mod.conn() as c:
+        msgs = [m["content"] for m in db_mod.list_messages(c, sid)
+                if m["role"] == "user"]
+        assert any("【定时唤醒" in m for m in msgs)          # 唤醒照常投递
+        assert db_mod.kv_get(c, f"plan:{sid}") is None       # 没被规划轮劫持
+        assert db_mod.kv_get(c, f"planq:{sid}") is None

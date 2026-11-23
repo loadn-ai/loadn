@@ -558,7 +558,10 @@ class Scheduler:
         prompt = self._wrap(job, now)
         steered = self.engine.steer_if_running(sid, prompt) is not None
         if not steered:
-            await self.engine.submit(sid, prompt, mode="background")
+            # no_plan：定时唤醒不是用户新任务，不参与规划判定（唤醒包装带
+            # 对账块远超字数阈值——否则「自动/一律」档会话的每次唤醒都被
+            # 规划轮劫持，值守/巡检停摆）
+            await self.engine.submit(sid, prompt, mode="background", no_plan=True)
         return await self._settle(job, now, sid, steered=steered)
 
     async def _fire_new_session(self, job, now: datetime) -> bool:
@@ -575,7 +578,8 @@ class Scheduler:
         if job["engine"]:
             with db_mod.conn() as c:
                 db_mod.update_session(c, sid, engine_override=job["engine"])
-        await self.engine.submit(sid, self._wrap(job, now), mode="background")
+        await self.engine.submit(sid, self._wrap(job, now), mode="background",
+                                 no_plan=True)
         log.info("job %s 新建会话 %s（%s%s）", job["id"], sid, prof.name,
                  f"/{job['engine']}" if job["engine"] else "")
         # 三轮修：回填 session_id——heartbeat 的空转判定（上一轮会话有无

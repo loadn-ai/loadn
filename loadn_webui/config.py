@@ -127,6 +127,16 @@ class TitleGenConfig:
     model: str = "doubao-seed-2-0-mini-260428"
 
 
+@dataclass
+class PlanConfig:
+    # 规划模式默认档（新会话 sessions.plan_mode 初值）：0=关、1=新任务一律
+    # 先规划、2=自动（任务形态值得规划才进规划轮）。2026-11-23 反转 rev22
+    # 「默认关」——生产 289 会话 287 个从未开启，规划能力等于不存在；
+    # 「批准机器」的解药是自动档的判定精度与低成本修订，不是默认不规划。
+    # 只作用于新建会话（存量不动）；测试树在 conftest 显式关。
+    default_mode: int = 2
+
+
 # W2 沙箱档位统一枚举（跨平台三方案 A/B/C 的归一）：
 #   off           降级档：直跑（诚实标注「本机文件未隔离」，W1/W3/W6 仍生效）
 #   bwrap         Linux 原生 bwrap 档（服务器/生产形态）
@@ -492,6 +502,7 @@ class Config:
     channels: ChannelsConfig = field(default_factory=ChannelsConfig)
     pricing: PricingConfig = field(default_factory=PricingConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
+    plan: PlanConfig = field(default_factory=PlanConfig)
 
 
 def _apply_section(cfg_obj: object, section: dict) -> None:
@@ -635,7 +646,8 @@ def load_config() -> Config:
             sections = {"claude": cfg.claude, "engines": cfg.engines, "run": cfg.run,
                         "server": cfg.server, "mcp": cfg.mcp, "titlegen": cfg.titlegen,
                         "resources": cfg.resources, "share": cfg.share,
-                        "notify": cfg.notify, "pricing": cfg.pricing, "security": cfg.security}
+                        "notify": cfg.notify, "pricing": cfg.pricing, "security": cfg.security,
+                        "plan": cfg.plan}
             for name, obj in sections.items():
                 sec = data.get(name)
                 if isinstance(sec, dict):
@@ -650,6 +662,10 @@ def load_config() -> Config:
         raise ValueError(
             f"security.sandbox={cfg.security.sandbox!r} 不在档位枚举 "
             f"{SANDBOX_TIERS} 内（config.yaml）——拒绝启动，请修正后重试")
+    # 规划默认档枚举 fail-fast：笔误（如 "auto"）不静默落到某一档
+    if cfg.plan.default_mode not in (0, 1, 2):
+        raise ValueError(f"plan.default_mode={cfg.plan.default_mode!r} 非法"
+                         "（0=关 | 1=一律先规划 | 2=自动，config.yaml）——拒绝启动")
     # egress 三态 + 拦截策略同款 fail-closed（off 是合法档：放开≠笔误）。
     # yaml 1.1 坑同 sandbox：裸 off 解析为布尔 False，归一化回 "off"
     if isinstance(cfg.security.egress_mode, bool):

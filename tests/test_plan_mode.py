@@ -45,6 +45,20 @@ async def _wait_turn_done(sid: str, min_turns: int = 1, timeout_s: float = 25):
     raise TimeoutError(f"turn 未终态（{len(rows)}）")
 
 
+async def _wait_plan_card(sid: str, timeout_s: float = 15.0) -> dict:
+    """等计划卡落 kv。注意：turn 终态先于收割写库（_maybe_harvest_plan 在
+    _finish 尾部）——不能拿 _wait_turn_done 当收割已完成信号（同批跑时偶发
+    红的根因：终态一出现就断言 kv，收割还没来得及写）。"""
+    t0 = asyncio.get_running_loop().time()
+    while asyncio.get_running_loop().time() - t0 < timeout_s:
+        with db_mod.conn() as c:
+            raw = db_mod.kv_get(c, f"plan:{sid}")
+        if raw:
+            return json.loads(raw)
+        await asyncio.sleep(0.1)
+    raise TimeoutError("计划卡未落 kv（plan 轮未进或未收割）")
+
+
 async def _mk_session(client, title="规划"):
     r = await client.post("/api/sessions", json={"title": title})
     sid = r.json()["session"]["id"]
@@ -217,3 +231,52 @@ async def test_submit_no_plan_skips_planning(client, eng):
     with db_mod.conn() as c:
         assert db_mod.kv_get(c, f"planq:{sid}") is not None  # 进了 plan 轮
     await _wait_turn_done(sid, min_turns=2)
+
+
+# ------------------------------------- 新会话默认档（CONFIG.plan.default_mode）
+
+async def test_new_session_default_plan_mode(client, monkeypatch):
+    """新会话规划档取 CONFIG.plan.default_mode（测试树 conftest 关=0；生产
+    2=自动——2026-11-23 反转 rev22「默认关」：生产 99% 会话从未开启）。
+    body.plan_mode 可显式指定（bool 兼容旧前端）；坏值 400 且不留半成品会话。"""
+    from loadn_webui.config import CONFIG
+    sid0 = await _mk_session(client, "默认档=测试树关")
+    with db_mod.conn() as c:
+        assert db_mod.get_session(c, sid0)["plan_mode"] == 0
+    monkeypatch.setattr(CONFIG.plan, "default_mode", 2)
+    sid2 = await _mk_session(client, "默认档=自动")
+    with db_mod.conn() as c:
+        assert db_mod.get_session(c, sid2)["plan_mode"] == 2
+    for v, want in ((0, 0), (2, 2), (True, 1), (False, 0)):
+        r = await client.post("/api/sessions",
+                              json={"title": f"显式{v!r}", "plan_mode": v})
+        with db_mod.conn() as c:
+            assert db_mod.get_session(c, r.json()["session"]["id"])["plan_mode"] == want
+    for bad in (7, "auto", [1]):
+        r = await client.post("/api/sessions",
+                              json={"title": "坏值档", "plan_mode": bad})
+        assert r.status_code == 400
+    with db_mod.conn() as c:
+        assert c.execute("SELECT count(*) FROM sessions WHERE title='坏值档'"
+                         ).fetchone()[0] == 0            # 校验前置：无半成品会话
+
+
+async def test_auto_mode_first_message_plans_only_when_worth_it(client, monkeypatch):
+    """默认档=自动 时首条消息即参与判定：复杂任务首轮进 plan 轮并出计划卡；
+    轻量消息直接执行。"""
+    from loadn_webui.config import CONFIG
+    monkeypatch.setattr(CONFIG.plan, "default_mode", 2)
+    r = await client.post("/api/sessions", json={
+        "title": "自动档复杂首消息",
+        "first_message": "实现登录页面并搭建数据库，然后写测试"})
+    sid = r.json()["session"]["id"]
+    await _wait_turn_done(sid)
+    assert (await _wait_plan_card(sid))["goal"]           # 进过 plan 轮并收割
+    with db_mod.conn() as c:
+        assert db_mod.get_session(c, sid)["plan_mode"] == 2
+    r = await client.post("/api/sessions", json={
+        "title": "自动档轻量首消息", "first_message": "在吗"})
+    sid2 = r.json()["session"]["id"]
+    await _wait_turn_done(sid2)
+    with db_mod.conn() as c:
+        assert db_mod.kv_get(c, f"plan:{sid2}") is None        # 轻量直接执行

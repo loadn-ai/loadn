@@ -39,6 +39,18 @@ async def create_session(body: dict):
     mcp = body.get("mcp") or None
     project_id = (body.get("project_id") or "").strip() or None
     category_id = body.get("category_id")   # 分类内直接新建：落位即分类
+    # 规划默认档（2026-11-23）：新会话取 CONFIG.plan.default_mode（生产 2=
+    # 自动），body.plan_mode 可显式指定 0/1/2。校验前置（坏值不留下半成品
+    # 会话）；赋值在首条消息投递前——首条消息即参与规划判定。只作用于新建。
+    if "plan_mode" in body:
+        _pm = body["plan_mode"]
+        if isinstance(_pm, bool):
+            _pm = 1 if _pm else 0
+        if not isinstance(_pm, int) or _pm not in (0, 1, 2):
+            raise HTTPException(
+                400, "plan_mode 需为 0（关）| 1（一律先规划）| 2（自动）")
+    else:
+        _pm = CONFIG.plan.default_mode
     if category_id is not None:
         with db_mod.conn() as c:
             if not isinstance(category_id, int) or db_mod.get_category(c, category_id) is None:
@@ -54,6 +66,9 @@ async def create_session(body: dict):
         if body.get("mcp") is None:
             mcp = None
     sid, ws = ws_mod.create_session(title, prof, skills, mcp, project_id=project_id)
+    if _pm:
+        with db_mod.conn() as c:
+            db_mod.update_session(c, sid, touch=False, plan_mode=_pm)
     if category_id is not None:
         with db_mod.conn() as c:
             db_mod.update_session(c, sid, touch=False, category_id=category_id)
@@ -282,8 +297,9 @@ async def patch_session(sid: str, body: dict):
     if "plan_mode" in body:
         # 规划模式（rev22/rev23）：纯行为开关——1=新任务一律先进 plan 轮（只读
         # 规划+计划卡裁决），批准才投执行；2=自动（复杂任务先规划、轻量应答
-        # 直接执行，判定见 engine._plan_auto_needs）；0=关（默认——业界教训：
-        # 过度确认=批准机器）。bool 兼容旧前端（True→1/False→0）。
+        # 直接执行，判定见 engine._plan_auto_needs）；0=关。新会话默认档见
+        # CONFIG.plan.default_mode（2026-11-23 起默认 2——反转 rev22「默认
+        # 关」：生产 99% 会话从未开启）。bool 兼容旧前端（True→1/False→0）。
         v = body["plan_mode"]
         if isinstance(v, bool):
             pm = 1 if v else 0
