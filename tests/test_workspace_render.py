@@ -35,3 +35,20 @@ def test_render_claude_md_carries_unmounted(tmp_path, monkeypatch):
         ["file-parse"])
     assert "{{SKILLS_UNMOUNTED}}" not in out
     assert "deep-person-recon" in out
+
+
+def test_constitution_has_planning_discipline():
+    """宪法 §2.2 规划纪律（2026-11-23 复盘落地：此前只有一句「建任务清单」，
+    何时该规划、计划多细零约束）：该规划/直接做两类情形、粒度要求、正反例
+    齐备；新增文案不得引入渲染占位符（渲染用字符串替换）。"""
+    import re
+
+    from loadn_webui.config import behavior_file
+    tmpl = behavior_file("prompts", "workspace.md.tmpl").read_text()
+    for must in ("复杂任务先规划再动手", "拿不准就规划", "该规划", "直接做",
+                 "做什么 + 改哪里 + 怎么验证", "正例（先规划）", "反例（直接做）",
+                 "没被平台拦进规划轮", "TaskCreate"):
+        assert must in tmpl, f"宪法缺规划纪律要素: {must}"
+    assert set(re.findall(r"\{\{([A-Z_]+)\}\}", tmpl)) == {
+        "TITLE", "SESSION_ID", "PROFILE_NAME", "EXEC_ENV", "SKILLS_LIST",
+        "SKILLS_UNMOUNTED", "FETCH_PAGE", "PROFILE_MD"}
