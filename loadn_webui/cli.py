@@ -424,8 +424,15 @@ async def _approval_gate(args, action_type: str, params: dict,
             if code != 200:
                 continue
             if st["status"] == "approved":
-                print("✓ 已批准。在原命令末尾追加 --confirm <卡片上的6位码> 重跑：")
-                print(f"   （原命令 {human_label} --confirm <code>）")
+                # 批准即注码（2026-11-23 复盘）：码由平台自动送达——此前提示
+                # 「追加 --confirm <卡片上的6位码> 重跑」，而码只在用户浏览器
+                # 卡片上，agent 拿不到就重新发起（同动作最多 6 次、19 条批准
+                # 从未执行）。明示等待送达 + 禁止重复发起 + 手工兜底。
+                print("✓ 已批准。确认码由平台自动发给你（批准后数秒内以新消息"
+                      "或插话到达）——收到后立即重跑，不要重复发起审批：")
+                print(f"   （原命令 {human_label} --confirm <收到的6位码>）")
+                print("   若 1 分钟内没收到码：向用户说明需要手工转述审批卡上的"
+                      "确认码，然后结束本轮等用户答复。")
                 return 0
             if st["status"] in ("denied", "expired"):
                 print(f"✗ {st['status']}（未执行）", file=sys.stderr)

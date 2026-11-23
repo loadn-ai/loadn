@@ -195,3 +195,28 @@ async def test_account_roundtrip_e2e(server_url, _sid, monkeypatch):
         capture_output=True, text=True, timeout=60, env=env)
     assert p3.returncode == 0
     assert p3.stdout.strip() == "new9"
+
+
+# ---------------------------------------------------- 批准后提示（2026-11-23 复盘）
+
+async def test_gate_approved_hint_tells_code_arrives_automatically(monkeypatch, capsys):
+    """批准后提示：码由平台自动送达——须明示「不要重复发起审批」（生产实证
+    agent 拿不到码就重新发起，同动作最多 6 次、19 条批准从未执行），并留
+    手工兜底句；不再让 agent 去读「卡片上的码」（它看不到用户界面）。"""
+    from loadn_webui import cli as cli_mod
+    monkeypatch.setattr(cli_mod, "_session_sid", lambda: "sid-hint")
+
+    async def _fake_http(method, path, body=None, timeout=20.0):
+        if method == "POST":
+            return 200, {"id": 7, "summary": "发信给 a@x.com"}
+        return 200, {"status": "approved"}
+
+    monkeypatch.setattr(cli_mod, "_approval_gate_http", _fake_http)
+    args = argparse.Namespace(request_approval="发信前确认", confirm="")
+    rc = await cli_mod._approval_gate(args, "mail_send", {"to": "a@x.com"},
+                                      "r mail --to a@x.com …")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "不要重复发起审批" in out
+    assert "手工转述" in out
+    assert "卡片上的6位码" not in out

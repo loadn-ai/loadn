@@ -32,7 +32,7 @@ Anthropic-form or OpenAI-compatible endpoint, zero external services.
 |---|---|
 | 🔌 **Drop-in engine** | argv contract and event stream isomorphic to Claude Code headless mode. Swap `claude -p` for `loadn -p` in any supervisor — sessions, resume, locks, heartbeats, `usage`/`modelUsage` accounting all match. |
 | 🏠 **Self-hosted platform** | `loadn-web` gives you sessions, projects, scheduling, wake-up timers, cost dashboards and audit — your models, your machine, your data. |
-| 📋 **Plan before execute** | Plan Mode (v0.7.74): complex tasks produce a structured plan card first; nothing touches disk until you approve. Revise by just chatting — v2, v3… |
+| 📋 **Plan before execute** | Plan Mode: new sessions default to "auto" — complex tasks produce a structured plan card first; the plan turn is read-only by platform enforcement (writes, scripts and subagent dispatch are blocked) until you approve. Send it back with notes — v2, v3… |
 | 🔐 **Seven-layer security** | Vault (AES-GCM) → bash-AST policy → egress allowlist proxy → filesystem sandbox → irreversible-action approval codes → canary + hash-chained audit → supply-chain gate. Deterministic, fail-closed, no LLM on the enforcement path. |
 | 🧩 **Anything-shaped model layer** | Anthropic-form SSE (GLM, Anthropic) or OpenAI-compatible (DeepSeek, vLLM, LiteLLM…), one adapter. Engine runtime ships a single dependency: `httpx`. |
 | 🧪 **Tested like infrastructure** | 1837 tests, zero API calls, ≥83% coverage; 4055 injected bugs across 47 core files with a 78% mutation-kill rate, gated weekly in CI. |
@@ -55,21 +55,22 @@ minor release.
 
 ![Plan Mode: the agent finished a read-only exploration and presents a structured plan card — goal, steps, files, risks, open questions — awaiting approve / abort](docs/assets/plan-mode.png)
 
-Complex or risky tasks benefit from an alignment step before any edit. Turn
-on the 📋 **plan** switch in the session header and the next task runs as a
-*plan turn*: the agent explores the workspace **read-only** (no writes, no
-edits, no deletions) and finishes with a structured plan card — goal,
+Complex or risky tasks benefit from an alignment step before any edit. New
+sessions default to "auto" (off / auto / always via the 📋 **plan** button
+in the session header); tasks complex enough run as a *plan turn*: the agent
+explores the workspace **read-only** (no writes, no edits, no deletions —
+enforced by the platform, not by trust) and finishes with a structured plan
+card — goal,
 numbered steps, files/resources involved, risks and mitigations, and open
 questions back to you.
 
 - **✓ Approve** — plan steps become the session todo list and an execution
   turn starts, carrying the task text plus the full approved plan. Todos in
   place keep the execution turn from being re-intercepted into planning.
-- **Revise by chatting** — there is no "edit" button on purpose: send your
-  corrections as a normal message and the session automatically re-enters a
-  plan turn (plan v2, v3…). In headless environments the interactive
-  confirm of Claude Code's plan mode becomes an async card — the session
-  simply waits.
+- **Send back with notes** — say what to change on the plan card and the
+  agent re-plans carrying that version (plan v2, v3…); chatting works too.
+  In headless environments the interactive confirm of Claude Code's plan
+  mode becomes an async card — the session simply waits.
 - **Abort** — discard the plan; nothing was touched anyway.
 - If a model fails to emit the structured plan, a fallback card shows the
   raw planning text and still offers the same two decisions.
@@ -359,7 +360,7 @@ spawn `loadn` instead:
 |---|---|
 | Engine thresholds, budgets, and limits | `loadn/constants.py` |
 | Permission rules | `.loadn/settings.json` in the project (deny/allow, `Bash:git push*` patterns; the legacy `.agent/` path is still honored); modes: `default` / `acceptEdits` / `plan` / `bypassPermissions` |
-| Plan Mode | Session-level 📋 switch (off by default) — see [Plan Mode](#plan-mode--read-only-planning-human-adjudication) |
+| Plan Mode | Session-level 📋 switch (new sessions default to "auto"; the global default is `plan.default_mode`) — see [Plan Mode](#plan-mode--read-only-planning-human-adjudication) |
 | Hooks (Pre/PostToolUse, Stop, Session*) | `hooks` key of `.loadn/settings.json` — external commands, stdin JSON, exit code 2 blocks |
 | MCP servers | `.mcp.json` in the project (stdio and streamable HTTP with OAuth) |
 | Skills | `.agents/skills/` (agentskills.io standard, highest priority) / `.claude/skills/` / `.loadn/skills/` / `$LOADN_HOME/skills` — indexed in the system prompt, body loaded on demand via the `Skill` tool |
