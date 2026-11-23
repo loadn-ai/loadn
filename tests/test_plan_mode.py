@@ -366,3 +366,61 @@ async def test_revision_round_skips_shape_check_and_carries_prev(client, eng):
     await _wait_turn_done(sid)
     card = await _wait_plan_card(sid)
     assert card["revision"] == 2 and card["turn_id"] == tid
+
+
+async def test_plan_round_enforces_readonly_end_to_end(client, eng):
+    """规划轮只读强制（端到端，引擎层）：plan 轮的引擎启动参数带禁用写
+    工具与子代理派发；普通轮不带；轮收尾后工作区只读标记已清。"""
+    import os
+
+    from loadn_webui import workspace as ws_mod
+    from loadn_webui.engine import _PLAN_ROUND_DISALLOW, _plan_round_mark
+    sid = await _mk_session(client)
+    await client.patch(f"/api/sessions/{sid}", json={"plan_mode": 1})
+    log_path = os.environ["LOADN_FAKE_LOG"]
+
+    def _new_calls(start: int) -> list[list[str]]:
+        """只读本用例开始后新增的引擎调用（fake 日志全局追加、跨用例共享——
+        取全量最后一条可能拿到别的用例的调用）。"""
+        with open(log_path, encoding="utf-8") as f:
+            f.seek(start)
+            return [json.loads(ln)["argv"] for ln in f if ln.strip()]
+
+    def _disallowed(argv: list[str]) -> list[str]:
+        return [argv[i + 1] for i, a in enumerate(argv[:-1])
+                if a == "--disallowedTools"]
+
+    def _size() -> int:
+        return os.path.getsize(log_path) if os.path.exists(log_path) else 0
+
+    note = "盘点一下登录模块"                  # 过「一律规划」档：必进 plan 轮
+    start = _size()
+    await eng.submit(sid, note, mode="background")
+    await _wait_turn_done(sid)
+    await _wait_plan_card(sid)
+    ws = ws_mod.ws_of(sid)
+
+    async def _wait_mark_cleared(timeout_s: float = 10.0) -> None:
+        # 清标记在 _run_turn 的 finally（收割落卡之后还有收尾）——不能拿
+        # 「计划卡已落」当清除信号，须轮询等待（同批跑时偶发红的根因）
+        t0 = asyncio.get_running_loop().time()
+        while asyncio.get_running_loop().time() - t0 < timeout_s:
+            if not _plan_round_mark(ws).exists():
+                return
+            await asyncio.sleep(0.05)
+        raise TimeoutError("规划轮只读标记未在收尾清除（有过期兜底但不应残留）")
+
+    await _wait_mark_cleared()
+    plan_call = next(a for a in _new_calls(start)
+                     if "【规划模式——本轮只规划" in a[-1])
+    dis = _disallowed(plan_call)
+    for t in _PLAN_ROUND_DISALLOW:
+        assert t in dis, f"plan 轮未禁用 {t}"
+    # 对照：同会话关掉规划后的普通轮不带这些禁用项（不误伤）
+    await client.patch(f"/api/sessions/{sid}", json={"plan_mode": 0})
+    start2 = _size()
+    await eng.submit(sid, note, mode="background")
+    await _wait_turn_done(sid, min_turns=2)
+    plain = next(a for a in _new_calls(start2) if a[-1] == note)
+    plain_dis = _disallowed(plain)
+    assert "Write" not in plain_dis and "Task" not in plain_dis

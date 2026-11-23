@@ -277,3 +277,76 @@ def amend_policy(cwd, prefix: list, decision: str = "allow",
             return rule
         finally:
             fcntl.flock(lf, fcntl.LOCK_UN)
+
+
+# ------------------------------------------------- 规划轮 Bash 只读门（2026-11-23）
+# plan 轮此前「只读」仅靠提示词自律（PlanCard 却向用户声明「未动任何文件」）。
+# 白名单式：复用 split_subcommands——重定向/命令替换/参数展开/复合结构一律
+# 「不可静态判定」→ 拒；可拆解的每个子命令首词须在只读集（git 另设子命令
+# 白名单，find/sort 排除写选项）。
+_READONLY_CMDS = frozenset((
+    "ls", "cat", "head", "tail", "less", "more", "bat", "tac", "rev", "wc",
+    "file", "du", "df", "stat", "tree", "find", "grep", "egrep", "fgrep", "rg",
+    "ag", "ack", "sort", "uniq", "cut", "paste", "column", "nl", "od", "xxd",
+    "hexdump", "strings", "jq", "diff", "cmp", "comm", "md5sum", "sha1sum",
+    "sha256sum", "sha512sum", "basename", "dirname", "realpath", "readlink",
+    "pwd", "whoami", "id", "uname", "date", "echo", "printf", "printenv",
+    "type", "which", "whereis", "true", "false", "test", "[", "seq", "tr",
+    "expand", "unexpand", "fmt", "fold", "cd"))
+_GIT_READONLY_SUBS = frozenset((
+    "status", "log", "diff", "show", "rev-parse", "blame", "ls-files", "describe",
+    "shortlog", "cat-file", "ls-tree", "name-rev", "merge-base", "show-branch",
+    "grep", "count-objects", "help", "version"))
+# git 全局选项：带参数的须连同参数一起跳过（-C <path> / -c k=v / --git-dir=…）
+_GIT_GLOBAL_WITH_ARG = frozenset(("-C", "-c", "--git-dir", "--work-tree",
+                                  "--namespace", "--exec-path", "--super-prefix",
+                                  "--config-env"))
+# 只读集内的写选项（命中即拒）
+_FIND_WRITE_OPTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint",
+                    "-fls")
+_SORT_WRITE_OPTS = ("-o", "--output")
+_GIT_WRITE_OPTS = ("--output", "--exec-path")
+
+
+def readonly_verdict(cmd: str) -> BashVerdict:
+    """规划轮 Bash 只读裁决（白名单式，fail-closed）：allow=只读命令。"""
+    subs = split_subcommands(cmd)
+    if subs is None:
+        return BashVerdict(
+            "deny", "规划轮只读：命令含重定向/命令替换/参数展开/复合结构，"
+                    "或无法静态判定")
+    for tokens in subs:
+        if not tokens:
+            continue
+        base = tokens[0].rsplit("/", 1)[-1]
+        rest = tokens[1:]
+        if base == "git":
+            sub, i = "", 0
+            while i < len(rest):
+                tk = rest[i]
+                if tk in _GIT_GLOBAL_WITH_ARG:
+                    i += 2
+                    continue
+                if tk.startswith("-"):
+                    i += 1
+                    continue
+                sub = tk
+                break
+            if sub not in _GIT_READONLY_SUBS:
+                return BashVerdict(
+                    "deny", f"规划轮只读：git {sub or '(缺子命令)'} 不是只读子命令")
+            if any(tk.startswith(_GIT_WRITE_OPTS) for tk in rest):
+                return BashVerdict("deny", "规划轮只读：git 带写选项")
+            continue
+        if base not in _READONLY_CMDS:
+            return BashVerdict(
+                "deny", f"规划轮只读：`{base}` 不在只读命令集（跑脚本/装依赖/"
+                        "改文件请写进计划，批准后的执行轮再做）")
+        if base == "find" and any(tk in _FIND_WRITE_OPTS for tk in rest):
+            return BashVerdict("deny", "规划轮只读：find 带删除/执行选项")
+        if base == "sort" and any(tk in _SORT_WRITE_OPTS
+                                  or tk.startswith("--output=") for tk in rest):
+            return BashVerdict("deny", "规划轮只读：sort 带输出文件选项")
+        if base == "date" and any(tk.startswith(("-s", "--set")) for tk in rest):
+            return BashVerdict("deny", "规划轮只读：date 带设置时间选项")
+    return BashVerdict("allow", "规划轮只读命令")

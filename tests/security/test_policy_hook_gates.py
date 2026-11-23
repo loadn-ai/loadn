@@ -102,3 +102,55 @@ def test_first_literal_no_attrs_returns_empty():
     from loadn_webui.security.policy import _first_literal
     assert _first_literal(SimpleNamespace()) == ""
     assert _first_literal(SimpleNamespace(parts=None)) == ""
+
+
+# --------------------------------------------- 规划轮只读门（2026-11-23）
+
+def _mark_plan_round(ws, exp_offset: float = 600.0) -> None:
+    import time
+    d = ws / ".loadn"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "plan-round.json").write_text(json.dumps(
+        {"tid": 7, "exp": time.time() + exp_offset}))
+
+
+def test_plan_round_hook_blocks_write_tools_and_task(tmp_path, monkeypatch):
+    """plan 轮标记在场：write/edit/notebookedit/task 一律 exit 2（引擎层
+    --disallowedTools 之外的第二道闸）；非 plan 轮同参数照常放行。"""
+    monkeypatch.chdir(tmp_path)
+    _mark_plan_round(tmp_path)
+    assert _hook("write", {"file_path": "notes/a.md", "content": "x"}) == 2
+    assert _hook("edit", {"file_path": "notes/a.md", "old_string": "a"}) == 2
+    assert _hook("notebookedit", {"notebook_path": "n.ipynb"}) == 2
+    assert _hook("task", {"description": "派子代理改文件"}) == 2
+    _hook("write", {"file_path": "notes/a.md", "content": "x"})
+    (tmp_path / ".loadn" / "plan-round.json").unlink()
+    assert _hook("write", {"file_path": "notes/a.md", "content": "x"}) == 0
+
+
+def test_plan_round_hook_bash_readonly_gate(tmp_path, monkeypatch, capsys):
+    """plan 轮 Bash：只读命令放行；重定向/跑脚本拒，且拒绝理由回模型
+    （stderr）并提示写进计划的验证步骤。"""
+    monkeypatch.chdir(tmp_path)
+    _mark_plan_round(tmp_path)
+    assert _hook("bash", {"command": "ls -la && git log --oneline -5"}) == 0
+    assert _hook("bash", {"command": "grep -rn foo src | head"}) == 0
+    assert _hook("bash", {"command": "echo x > notes/f.md"}) == 2
+    assert _hook("bash", {"command": "python3 scripts/run.py"}) == 2
+    err = capsys.readouterr().err
+    assert "规划轮只读" in err and "批准后的执行轮" in err
+    # 只读命令仍过既有红线（黑名单不因 plan 轮放松）
+    (tmp_path / ".loadn" / "plan-round.json").unlink()
+    assert _hook("bash", {"command": "echo x > notes/f.md"}) == 0
+
+
+def test_plan_round_mark_expiry_and_damage(tmp_path, monkeypatch):
+    """标记过期=不激活（收尾没清掉也不会永久只读）；标记损坏=fail-closed
+    仍视为生效（按 mtime 兜底）。"""
+    monkeypatch.chdir(tmp_path)
+    _mark_plan_round(tmp_path, exp_offset=-10.0)
+    assert policy._plan_round_active() is False
+    (tmp_path / ".loadn" / "plan-round.json").write_text("{坏 json")
+    assert policy._plan_round_active() is True
+    (tmp_path / ".loadn" / "plan-round.json").unlink()
+    assert policy._plan_round_active() is False

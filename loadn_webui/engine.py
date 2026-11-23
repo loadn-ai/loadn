@@ -218,12 +218,20 @@ _PLAN_PROMPT_TMPL = """【规划模式——本轮只规划，禁止执行】
 {task}
 
 本轮纪律：
-1. 只做只读探索（读文件/搜索/盘点现状），禁止一切写操作（不写/不改/不删/不提交/不发外部请求）
-2. 产出一份可执行的实施计划，覆盖：目标、步骤清单、涉及文件与资源、风险与对策、需要用户确认的开放问题
-3. 计划末尾必须以 ```plan 代码块输出结构化 JSON（平台解析渲染计划卡，供用户批准/修订）：
+1. 只做只读探索（读文件/搜索/盘点现状），禁止一切写操作。**平台已强制**：本轮
+   Write/Edit/NotebookEdit 与子代理派发（Task）不可用；Bash 仅限只读命令
+   （ls/cat/head/grep/find/git status·log·diff 等），含重定向、命令替换或非
+   只读命令会被拒——需要跑的命令请写进计划的验证步骤，批准后的执行轮再跑。
+2. 先探索再规划：读够相关代码/数据再下笔，不要凭任务文本想象。产出一份可执行的
+   实施计划，覆盖：目标、步骤清单、涉及文件与资源、风险与对策、需要用户确认的
+   开放问题。
+3. **步骤要能验收**：每一步写清「做什么 + 改哪里 + 怎么验证」（一条步骤一句
+   话，三要素齐备）；「调研→写报告」这类空话不算计划。涉及实现的计划通常
+   不少于 3 步；一步能做完的任务本不该进规划轮。
+4. 计划末尾必须以 ```plan 代码块输出结构化 JSON（平台解析渲染计划卡，供用户批准/修订）：
 
 ```plan
-{{"goal": "一句话目标", "steps": ["步骤1", "步骤2"], "files": ["涉及的文件/资源"], "risks": ["风险与对策"], "questions": ["需要用户确认的问题"]}}
+{{"goal": "一句话目标", "steps": ["做什么+改哪里+怎么验证", "……"], "files": ["涉及的文件/资源"], "risks": ["风险与对策"], "questions": ["需要用户确认的问题"]}}
 ```"""
 
 
@@ -327,6 +335,36 @@ def _plan_round_prompt(base: str, pq: dict) -> str:
                 "**完整的新版计划**（不是只给改动点）；意见未涉及的部分保持"
                 "不变。\n\n" + base)
     return _PLAN_PROMPT_TMPL.format(task=base)
+
+
+# 规划轮只读强制（2026-11-23 复盘：此前仅提示词自律，而 PlanCard 向用户声明
+# 「未动任何文件」）。两道闸：①引擎层 —— 本轮工具面禁写工具与子代理派发
+# （--disallowedTools，claude/loadn 引擎同源）；②hook 层 —— 工作区标记
+# .loadn/plan-round.json 让 policy-check 对 Bash 过只读白名单门（重定向/
+# 命令替换/跑脚本一律拒），覆盖引擎原生工具面与 CLI 网关。未覆盖：MCP 写类
+# 工具（浏览器点击/发信等，需工具只读属性标注，后续批）。
+_PLAN_ROUND_DISALLOW = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Task")
+
+
+def _plan_round_mark(ws) -> Path:
+    return ws / ".loadn" / "plan-round.json"
+
+
+def _set_plan_round_mark(ws, tid: int, ttl_s: float) -> None:
+    """规划轮开始：落标记（带过期兜底——收尾满不掉也不会永久只读）。"""
+    import time as _time
+    p = _plan_round_mark(ws)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"tid": tid,
+                             "exp": _time.time() + max(60.0, ttl_s)}),
+                 encoding="utf-8")
+
+
+def _clear_plan_round_mark(ws) -> None:
+    try:
+        _plan_round_mark(ws).unlink(missing_ok=True)
+    except OSError:
+        log.warning("规划轮标记清除失败（有过期兜底）", exc_info=True)
 
 
 _PLAN_BLOCK_RE = re.compile(r"```plan\s*\n(.*?)\n```", re.DOTALL)
@@ -756,6 +794,7 @@ class Engine:
         return out
 
     async def _run_turn(self, sid: str, tid: int, _anchor: str = "") -> None:
+        is_plan_round = False              # finally 引用：须在 try 之前初始化
         # 收养闸：该 session 有正在收养的幸存 turn 时等它放行（串行语义——
         # 否则收养 turn 与 requeue/新 submit turn 同 session 双跑）。loop
         # 防御见 _wait_adopt_gate（跨 loop 脏闸不挂死）
@@ -799,6 +838,7 @@ class Engine:
             try:
                 _pq = json.loads(_pq_raw)
                 if _pq.get("tid") == tid:
+                    is_plan_round = True
                     prompt = _plan_round_prompt(prompt, _pq)
             except (ValueError, TypeError, KeyError):
                 pass
@@ -855,6 +895,9 @@ class Engine:
             # 再背 per-session 的 LOADN_SESSION_ID（那是项目的），claude 引擎
             # 也改双通道——子进程 env 与 settings env 同值不漂移
             extra_env = ws_mod.session_env(ws_mod.ws_of(sid), sid)
+            if is_plan_round:
+                _set_plan_round_mark(ws_mod.ws_of(sid), tid,
+                                     float(eff["timeout_s"] or 0) + 120.0)
             call = TurnCall(
                 prompt=prompt, cwd=Path(sess["workspace"]), session_id=claude_sid,
                 resume=resume, effort=eff["effort"], model=eff["model"],
@@ -862,13 +905,17 @@ class Engine:
                 max_turns=eff["max_turns"],
                 engine=spec.name, rotate_input_tokens=eff["rotate_input_tokens"],
                 sandbox_requested=ov.get("sandbox"),
-                disallowed_tools=ws_mod.turn_disallow(prof),
+                disallowed_tools=(
+                    [*ws_mod.turn_disallow(prof), *_PLAN_ROUND_DISALLOW]
+                    if is_plan_round else ws_mod.turn_disallow(prof)),
                 turn_id=tid, sid=sid, env_extra=extra_env, on_event=on_event,
                 on_spawned=_on_spawned)
             res = await run_turn(call, at.stop)
             await self._finish(sid, tid, at, sess, res, anchor=anchor)
         finally:
             self.active.pop(tid, None)
+            if is_plan_round:
+                _clear_plan_round_mark(ws_mod.ws_of(sid))
 
     # ------------------------------------------------------------ 事件消费
     _DELTA_FLUSH_S = 0.5       # 合流冲刷间隔（秒）

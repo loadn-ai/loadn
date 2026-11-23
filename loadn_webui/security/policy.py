@@ -533,12 +533,37 @@ def _hook_sidelog(tool: str, inp: dict, d: Decision) -> None:
 
 # ---------------------------------------------------------------- 钩子执行体
 
+def _plan_round_active() -> bool:
+    """规划轮标记是否生效（2026-11-23）：引擎在 plan 轮 spawn 前写
+    <工作区>/.loadn/plan-round.json、收尾清除（带过期兜底）；hook 以工作区
+    为 cwd 执行。文件在但读不出/缺 exp → 仍视为生效（fail-closed：标记在
+    即 plan 轮信号，误拦只影响该工作区到过期；引擎层另有工具面硬禁）。"""
+    import json as _json
+    import os as _os
+    import time as _time
+    from pathlib import Path as _P
+    try:
+        p = _P(_os.getcwd()) / ".loadn" / "plan-round.json"
+        if not p.exists():
+            return False
+        try:
+            exp = float((_json.loads(p.read_text()) or {}).get("exp") or 0)
+        except (ValueError, OSError):
+            exp = p.stat().st_mtime + 1800          # 损坏：按 mtime+30min 兜底
+        return exp == 0 or exp > _time.time()
+    except Exception:                               # noqa: BLE001 — 无法判定=不激活
+        return False
+
+
 def policy_check_hook(stdin_json: str) -> int:
     """`loadn-web policy-check --hook`：PreToolUse 钩子（W1-b 物化时接入）。
 
     stdin: {"tool_name": "...", "tool_input": {...}}
     exit 2 = block（stderr 回模型）；exit 0 = 放行。
-    """
+
+    规划轮只读门（2026-11-23）：plan 轮内写工具/子代理派发一律拒；Bash
+    过 bash_policy.readonly_verdict 白名单门（引擎层另有 --disallowedTools
+    硬禁，本层覆盖引擎原生工具面与 CLI 网关两条路径，双保险）。"""
     import json
     import sys
     try:
@@ -549,13 +574,29 @@ def policy_check_hook(stdin_json: str) -> int:
     # 双字段名兼容：claude CLI（tool_name/tool_input）与 loadn 引擎（tool/input）
     tool = (payload.get("tool_name") or payload.get("tool") or "").lower()
     inp = payload.get("tool_input") or payload.get("input") or {}
+    plan_round = _plan_round_active()
+    _PLAN_HINT = "——本轮只规划：请把它写进计划的步骤/验证项，批准后的执行轮再做"
     if tool == "bash":
-        d = check_command(str(inp.get("command") or ""), source="hook")
-    elif tool in ("write", "edit", "multiedit"):
-        target = str(inp.get("file_path") or inp.get("path") or "")
-        d = check_path(target)
-        if d.ok:
-            _snapshot_before_write(target)       # W6.2 写前快照（回滚底座）
+        cmd = str(inp.get("command") or "")
+        if plan_round:
+            from loadn.bash_policy import readonly_verdict
+            rv = readonly_verdict(cmd)
+            if rv.decision != "allow":
+                d = Decision(ACTION_BLOCK, rv.reason + _PLAN_HINT)
+            else:
+                d = check_command(cmd, source="hook")     # 只读命令仍过既有红线
+        else:
+            d = check_command(cmd, source="hook")
+    elif tool in ("write", "edit", "multiedit", "notebookedit", "task"):
+        if plan_round:
+            d = Decision(ACTION_BLOCK, f"规划轮只读：{tool} 不可用" + _PLAN_HINT)
+        elif tool in ("write", "edit", "multiedit"):
+            target = str(inp.get("file_path") or inp.get("path") or "")
+            d = check_path(target)
+            if d.ok:
+                _snapshot_before_write(target)       # W6.2 写前快照（回滚底座）
+        else:                                       # notebookedit/task：无既有守卫
+            d = Decision(ACTION_ALLOW)
     elif tool == "read":
         d = check_path(str(inp.get("file_path") or inp.get("path") or ""))
     else:
