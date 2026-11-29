@@ -10,7 +10,8 @@
 | 给 AI 加技能 | SKILL.md | §3 |
 | 接外部工具服务 | MCP server | §4 |
 | 拦截/审计工具调用 | hooks | §5 |
-| 角色档案 | profiles/*.yaml | §6 |
+| 角色档案 / 按角色禁用内建工具 | profiles/registry.yaml + <name>.md | §6 |
+| 自定义子代理 / 数字员工 | agents/*.md frontmatter | §6b |
 | 新会话的工作区模板 | prompts/ | §7 |
 | 端口/沙箱/白名单/通知 | config.yaml | §8 |
 | **代码级扩展（工具/事件/provider）** | **loadn.ext 协议** | **§9** |
@@ -42,8 +43,8 @@ myagent = "myagent.loadn_spec:SPEC"     # EngineSpec 实例或零参 callable
   子类化 `EventAdapter` 累积状态转换（参考 opencode.py）
 - 能力位：`supports_transcript` / `max_turns_flag` / `session_id_domain`
   等声明式差异，平台按位适配而非 if-else 引擎名
-- 沙箱：新引擎默认直跑；要进 bwrap 需在 `sandbox.py wrap_engine` 补
-  挂载矩阵（该引擎运行时依赖哪些目录），安全语义见 ARCHITECTURE §安全栈
+- 沙箱：新引擎默认直跑；要进 bwrap 需在 `loadn_webui/security/sandbox.py`
+  的 `wrap_engine` 补挂载矩阵（该引擎运行时依赖哪些目录），安全语义见 ARCHITECTURE §安全栈
 
 契约细节（事件形状/退出码/心跳/会话锁语义）以 docs/PROTOCOL.md v1 为准，
 tests/contract/ 有对赌用例——第三方引擎建议在自己仓库里跑这套契约。
@@ -66,7 +67,7 @@ auth.json（0600，挂载面零命中）+ 平台 vault 加密同步（装了 loa
 
 Anthropic 形网关（任何兼容端点）与 OpenAI 兼容端点（vLLM/LiteLLM/…）
 都原生支持；`fake` provider 用于零 token 测试。加全新协议族则在
-`loadn/providers/` 加一个文件（参考 `openai.py` 的适配层写法）。
+`loadn/providers/` 加一个文件（参考 `openai_compat.py` 的适配层写法）。
 
 ## 3. 写一个 Skill（最常用的扩展）
 
@@ -115,10 +116,23 @@ zip 视作用户自备，不 pin。管理中心可把任一 skill 导出为 agen
 
 ## 4. 接外部工具服务（MCP）
 
-项目根 `.mcp.json` 声明 stdio server，工具以 `mcp__<server>__<tool>`
-出现在引擎工具面。首次使用按哈希锁定（防替换）。平台侧的外部资源
-（OCR/浏览器沙箱/短信/邮箱…）在 config.yaml `resources:` 配端点与密钥
-——密钥只进 config.yaml，永不入库。
+项目根 `.mcp.json` 声明 server（`mcpServers` 标准格式：stdio 给
+`command/args/env`，streamable HTTP 给 `{"type":"http","url":…,"headers":…}`
+——`loadn/mcp/client.py`），工具以 `mcp__<server>__<tool>` 出现在引擎
+工具面。首次使用按哈希锁定（防替换）。平台侧的外部资源（OCR/浏览器
+沙箱/短信/邮箱…）在 config.yaml `resources:` 配端点；**密钥存保险库**
+（内建资源键与自定义服务 `svc:<name>`，不落 yaml）——config.yaml 里遗留的
+明文密钥在启动时一次性迁入 vault 并清空（`loadn_webui/security/vault.py`
+`migrate_res_secrets`），不进 DB。
+
+**平台侧配置面**（`loadn_webui/integrations/mcp_admin.py`）：全局 server 写
+config.yaml `mcp.servers:`（同 mcpServers 格式；管理中心 Tools tab CRUD，
+改后自动重物化活跃会话的 `.mcp.json`，下一 turn 生效）；会话级覆盖存
+`sessions.mcp_json`，与全局合并后落工作区 `.mcp.json`
+（`loadn_webui/workspace.py` `write_mcp_json`）；内建工具
+WebSearch/WebFetch/Task 可按角色禁用——`profiles/registry.yaml` 的
+`disallowed_tools`（§6）。直跑档（`security.sandbox=off`）另有
+`security.off_tier_mcp_disallow` 默认拒外置容器的 `execute_*` 等工具。
 
 **工具懒加载（P2）**：单 server 工具数超过阈值（`MCP_LAZY_TOOL_THRESHOLD`
 =15，env `LOADN_MCP_LAZY_TOOL_THRESHOLD` 覆盖，0=关）时不全量注入工具面
@@ -147,20 +161,64 @@ X-Forwarded-For（fail-closed）。签名校验（HMAC）为后续卡。
 
 ## 5. Hooks：拦截与审计工具调用
 
-项目 `.agent/settings.json` 的 `hooks` 段挂外部命令：stdin 收
-`{tool_name, tool_input}` JSON，**exit 2 = 阻断**。平台内置
-`policy-check --hook` 执行体（L0 红线/AST 出口域），可叠加自己的。
+`settings.json` 的 `hooks` 段挂外部命令——全局 `$LOADN_HOME/settings.json`
+< 项目 `.loadn/settings.json`（兼容旧 `.agent/settings.json`），列表拼接；
+项目级未过 P0-2 信任门即整段跳过（hooks = 任意命令执行面）。形状
+`{"<事件>": [{"command": "…"}]}`；引擎有触发点的事件是 PreToolUse /
+PostToolUse / Stop（SessionStart / SessionEnd 可声明但引擎**无触发点**，
+见 PROTOCOL §4 注；`loadn/core/loop.py` `hooks.fire`）。stdin 收 JSON：
+PreToolUse `{tool, input}`，PostToolUse 另带 `output`；**exit 2 = 阻断**
+（stderr 回填给模型），exit 0 且 stdout 为 JSON 时 `{"input": …}` /
+`{"output": …}` 改写入参/输出；单钩子 10s 超时（`HOOK_TIMEOUT_S`，**超时=放行
+不阻断**，仅日志），钩子自身异常同样不炸主循环。平台内置
+`loadn-web policy-check --hook` 执行体（`loadn_webui/security/policy.py`
+`policy_check_hook`，兼容 claude CLI 的 `tool_name/tool_input` 字段名；
+L0 红线/AST 出口域），由平台写进会话 settings，可叠加自己的。
 
-## 6. 角色档案（profiles/*.yaml）
+**规划轮只读门**（未发版（main））：规划轮内平台落工作区标记
+`.loadn/plan-round.json`，`policy-check --hook` 对 Bash 过
+`loadn/bash_policy.py` `readonly_verdict` 白名单门（重定向/命令替换/
+跑脚本一律拒），Write/Edit/MultiEdit/NotebookEdit/Task 一律拒；引擎侧
+另以 `_PLAN_ROUND_DISALLOW`（`loadn_webui/engine.py`）经 `--disallowedTools`
+硬禁——`loadn.ext` 注册的工具与 MCP 工具同受 `disallowedTools`
+三层拒（工具面/延迟索引/调用，`loadn/core/build.py`）。扩展工具暂无
+「只读属性」标注，规划轮内 MCP 写类工具不在本门覆盖范围。
 
-每个档案 = 一类用户的预设：`engine`（用哪个引擎）、`skills`（默认挂载
-哪些技能）、模型与参数。平台按档案渲染工作区与侧栏；会话可随时切
-引擎（不绑死在档案上）。
+## 6. 角色档案（profiles/registry.yaml + profiles/<name>.md）
+
+接入一个新角色 = `registry.yaml` 一条 + 同名 `.md` 一份，零代码
+（`loadn_webui/profile.py`）；数据根 `profiles/` 同名文件覆盖代码根默认值
+（`loadn_webui/config.py` `behavior_dirs`）。条目字段（`Profile` dataclass）：
+`description` / `profile`（md 文件名）/ `match_keywords`（自动匹配）/
+`skills`（默认挂载）/ `effort` / `model` / `engine`（claude|loadn|opencode，
+缺省继承 config.yaml `engines.default`）/ `timeout_s` / `stall_timeout_s` /
+`max_turns` / `rotate.input_tokens`（上下文膨胀轮换阈值）/ `tools`
+（allow|deny|ask 三态矩阵）/ `disallowed_tools`（按角色禁用内建
+WebSearch/WebFetch/Task——落会话 `.claude/settings.json`
+`permissions.disallow`，管理中心 Tools tab 可视化编辑并写回 registry.yaml）。
+角色正文渲染进会话工作区 CLAUDE.md；会话可随时切引擎（不绑死在档案上）。
+
+## 6b. 自定义子代理与数字员工（agents/*.md）
+
+- 定义文件 = markdown + frontmatter（对位 claude CLI 的 `.claude/agents/`）：
+  `name`（缺省用文件名）/ `description` / `tools`（逗号串或列表，缺省
+  GENERAL_TOOLS）/ `model` / `skills`、`resources`（`"名:ENV1+ENV2"`）、
+  `memory`（DW-7 员工能力绑定，均可选）；正文即该类型的 system_add。发现序
+  `$LOADN_HOME/agents` < `.loadn/agents`（兼容 `.agent/agents`）<
+  `.claude/agents`（项目覆盖全局；项目级三根过 P0-2 信任门）——
+  `loadn/core/agent_defs.py` `load_agent_defs`。派发：`Task` 工具
+  `subagent_type=<name>`；类型未命中时 `refresh_types()` 重读定义
+  （`loadn/core/subagent.py`），新增员工无需重启。
+- 数字员工（`loadn_webui/org.py`，API `/api/org/*`：departments / employees /
+  `mention` / `mention-list`）：正式员工 = 一份 agent 定义（tools 白名单 /
+  model / persona），CRUD 同步落 `$LOADN_HOME/agents/<名>.md`，引擎天然
+  加载；聊天框 `@` 提及选择器走 `mention-list` / `mention` 计分。
 
 ## 7. 会话工作区模板（prompts/）
 
-新会话的工作区骨架（CLAUDE.md/AGENTS.md/…）。平台的「宪法链」= 从
-git 根到 cwd 的 CLAUDE.md/AGENTS.md 就近叠加 + 用户级 AGENT.md。
+新会话的工作区骨架（CLAUDE.md/AGENTS.md/…）；数据根 `prompts/` 同名
+文件覆盖代码根默认（`loadn_webui/config.py` `behavior_dirs`）。平台的
+「宪法链」= 从 git 根到 cwd 的 CLAUDE.md/AGENTS.md 就近叠加 + 用户级 AGENT.md。
 
 ## 8. config.yaml 参考入口
 

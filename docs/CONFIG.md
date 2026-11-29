@@ -12,14 +12,18 @@
 | `engines` | 可插拔执行引擎 | `default`（claude/loadn/opencode）、`no_compact` |
 | `claude` | claude 引擎参数 | `effort`/`model`/`claude_bin` |
 | `run` | 并发与事件 | `max_concurrent_turns`、`replay_max_events`、`events_retain_days` |
-| `server` | 监听与认证 | `host`/`port`/`token`（非 127.0.0.1 强制 token；**`token` 留空=整站免认证（含管理面）**——仅限已有外层防护的部署：仅本机访问，或反代层已有 basic auth 等；此时前端不再弹 token 门） |
+| `server` | 监听与认证 | `host`/`port`/`token`/`admin_token`/`extra_hosts`（非 127.0.0.1 强制 token）。**`token` 留空 ≠ 免认证**：`serve` 启动时机生 token 写 `var/server_token`（0600）并给 14 天宽限——宽限内未认证请求放行+限流告警，到期 401；人配 `token` 则立即强制认证。查看/轮换：`loadn-web token show` / `token rotate`（重启生效）。管理面写操作始终要求 admin 头（`admin_token` 留空=复用 `token`），**无宽限**；`extra_hosts` 为 Host 白名单追加（反代域名） |
 | `mcp` | 全局 MCP servers | `servers`（.mcp.json 的 mcpServers 格式） |
-| `resources` | 外部资源接入 | OCR/沙箱/CDP/代理/搜索/邮箱等端点与密钥 |
-| `notify` | 运维通知 | bark/serverchan/telegram + 事件开关 |
+| `titlegen` | 会话自动标题 | `enabled`（默认 true）/`api_base`/`api_key`/`model`——首条消息经小模型生成标题；`api_key` 空=未配置，静默跳过；手动改名不被覆盖。`resources.vlm_*` 留空时继承此处 |
+| `resources` | 外部资源接入 | OCR/沙箱/CDP/代理/搜索/邮箱等端点与**非密**配置；密钥走保险库（内建资源键与自定义服务 `svc:<name>`，不落 yaml——启动时明文一次性迁入 vault 并清空 yaml 字段） |
+| `notify` | 运维通知 | bark/serverchan/telegram + 事件开关（`events.on_error`/`on_scheduled`/`on_turn_done`） |
 | `share` | 产物分享 | `base_url`（空=未启用） |
-| `pricing` | 成本页价目 | `api`/`plan_credits`（覆盖即整表替换）、`usd_cny` |
+| `channels` | Telegram 双向对话渠道 | `telegram_enabled`/`telegram_allow`（chat_id 白名单，fail-closed：非白名单忽略+审计）；bot token 只进保险库。经管理面 `PUT /api/admin/channels` 写入并热生效（启停即起/停轮询线程） |
+| `pricing` | 成本页价目 | `api`/`plan_credits`（覆盖即整表替换）、`usd_cny`（0=内置 7.1） |
 | `security` | 安全平面（下节详表） | — |
 | `plan` | 规划模式默认档 | `default_mode`（新会话初值：`0`=关 / `1`=一律先规划 / `2`=自动，默认 `2`；非这三值拒绝启动） |
+
+> 认证补充：中间件在 `server.token` 为空时整站放行（含管理面），但 `serve` 启动即机生 token，运行中的服务不会停留在该态——「留空」的实际语义是上面的 14 天宽限，不是长期免认证。
 
 ## plan 段（规划模式）
 
@@ -40,16 +44,19 @@ plan:
 
 ### 执行沙箱
 
-以上安全运维七键（sandbox/codemode_enabled/lsp_enabled/shared_readonly/
+以上安全运维八键（sandbox/codemode_enabled/lsp_enabled/shared_readonly/
 resource_bridges/approval_ttl_s/approval_enforce/egress_proxy_port）另有
 WebUI 写入口：安全中心 `PUT /api/admin/security/ops`（局部键语义，与
-本表 yaml 写同效——sandbox 档位重启生效，其余热生效）。
+本表 yaml 写同效）。生效时机：经此端点写入全部热生效——`sandbox` 档位
+在**下一任务 spawn** 时生效（在跑任务沙箱已定型），其余立即生效；**手改
+yaml** 则需重启服务（`egress_allow` 白名单除外，支持热重载）。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `sandbox` | `off` | 档位枚举（非法值拒启）：`off` 直跑（诚实标注未隔离）/ `bwrap` Linux 原生档（探测 bwrap+user namespace，不可用 fail-closed 降 off+审计）/ `vm-bwrap` 桌面 VM 执行域（执行语义=bwrap）/ `seatbelt`·`appcontainer`·`remote` 占位档（降 off+审计） |
 | `shared_readonly` | `[]` | 跨项目只读共享根（绝对路径列表）：ro-bind 同路径进沙箱 + `$LOADN_SHARED_RO` 指路；写权限永不开放 |
 | `resource_bridges` | `[]` | 宿主机资源桥接（显式授权面）：每项 `{path: 绝对路径, mode: ro\|rw\|dev}`——ro/rw=目录或文件 bind，dev=设备节点（GPU render node 等）；rw=任务可写宿主该路径 |
+| `off_tier_mcp_disallow` | `mcp__sandbox__sandbox_execute_*` 等三条 | 直跑档（`sandbox: off`）下禁用的 MCP 工具通配（写进会话 settings 的 deny——调用即权限拒绝回填改道，非面级隐藏）：容器执行 `execute_*` 与容器文件写两族在 off 档无合规用途（宿主有受权限引擎管辖的内建 Bash/Read/Write）。须为非空字符串列表，非法值拒绝启动；隔离档（bwrap）不受影响 |
 
 ### 出口管控（egress）
 
@@ -101,11 +108,14 @@ github.com / arxiv.org / 2captcha.com / opencode.ai / llm-gw.internal 等
 | `LOADN_PROVIDER` | 引擎侧 provider 选择（`fake`=零 token 测试） |
 | `LOADN_CLAUDE_BIN` | claude CLI 路径覆盖 |
 | `LOADN_STEER_FILE` | 运行中插话队列文件（宿主写入，引擎轮询） |
+| `LOADN_API_BASE` | `loadn-web` CLI 访问本机 API 的基址（缺省 `http://127.0.0.1:<server.port>`；CLI 侧审批/kill-all 等命令用） |
 
 ## 会话级参数覆盖（params）
 
 `params.egress`（off/warn/enforce）、`params.sandbox`（off/bwrap/…）等
-八个键支持**会话级覆盖**（PATCH `/api/sessions/{sid}` 的 `params` 段），
+八个键支持**会话级覆盖**（PATCH `/api/sessions/{sid}` 的 `params` 段；
+键集= model / effort / max_turns / timeout_s / stall_timeout_s /
+rotate_input_tokens / egress / sandbox，缺省或 null=跟随 profile/全局），
 优先级高于 `config.yaml` 全局值——用于单任务放开/收紧而不动全局；下一轮
 生效，进行中 turn 不受影响。
 

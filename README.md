@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![Code Style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-1837%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
+[![Tests](https://img.shields.io/badge/tests-1884%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
 
 English | **[简体中文](README.zh-CN.md)**
 
@@ -35,7 +35,7 @@ Anthropic-form or OpenAI-compatible endpoint, zero external services.
 | 📋 **Plan before execute** | Plan Mode: new sessions default to "auto" — complex tasks produce a structured plan card first; the plan turn is read-only by platform enforcement (writes, scripts and subagent dispatch are blocked) until you approve. Send it back with notes — v2, v3… |
 | 🔐 **Seven-layer security** | Vault (AES-GCM) → bash-AST policy → egress allowlist proxy → filesystem sandbox → irreversible-action approval codes → canary + hash-chained audit → supply-chain gate. Deterministic, fail-closed, no LLM on the enforcement path. |
 | 🧩 **Anything-shaped model layer** | Anthropic-form SSE (GLM, Anthropic) or OpenAI-compatible (DeepSeek, vLLM, LiteLLM…), one adapter. Engine runtime ships a single dependency: `httpx`. |
-| 🧪 **Tested like infrastructure** | 1837 tests, zero API calls, ≥83% coverage; 4055 injected bugs across 47 core files with a 78% mutation-kill rate, gated weekly in CI. |
+| 🧪 **Tested like infrastructure** | 1884 tests, zero API calls, ≥83% coverage; 4055 injected bugs across 47 core files with a 78% mutation-kill rate, gated weekly in CI. |
 
 ### Product forms in one repo
 
@@ -46,12 +46,20 @@ Anthropic-form or OpenAI-compatible endpoint, zero external services.
 | `desktop/` | Desktop distribution: Tauri shell with a Debian rootfs; the whole execution domain runs inside a Linux VM on macOS and Windows | `desktop/image/` build pipeline |
 | `ui/` | React frontend for the administration center (security, resource, and organization panels) | `cd ui && npm run build` |
 
-**Status.** v0.7.x (beta), actively maintained. The CLI argv contract, the
-`stream-json` dialect, and configuration keys follow Semantic Versioning;
-breaking changes are announced in [CHANGELOG.md](CHANGELOG.md) with every
-minor release.
+**Status.** v0.7.x (beta), actively maintained; latest release v0.7.83 (on
+PyPI). This README tracks `main` — anything listed under
+[Unreleased](CHANGELOG.md#unreleased) is not in the PyPI wheel yet. The CLI
+argv contract, the `stream-json` dialect, and configuration keys follow
+Semantic Versioning; breaking changes are announced in
+[CHANGELOG.md](CHANGELOG.md) with every minor release.
 
 ## Plan Mode — read-only planning, human adjudication
+
+> Ships in the v0.7.83 PyPI wheel as opt-in Plan Mode. The two behaviours
+> described below — new sessions defaulting to "auto", and the read-only plan
+> turn being *enforced by the platform* — plus "send back with notes" are on
+> `main` and are listed under
+> [Unreleased](CHANGELOG.md#unreleased) — not in any PyPI wheel yet.
 
 ![Plan Mode: the agent finished a read-only exploration and presents a structured plan card — goal, steps, files, risks, open questions — awaiting approve / abort](docs/assets/plan-mode.png)
 
@@ -83,7 +91,7 @@ questions back to you.
 | [![artifacts](docs/assets/artifacts-panel.png)](docs/assets/artifacts-panel.png) | **Artifacts panel** — every deliverable the session produced, with preview / download / share / export-to-html-docx. |
 | [![preview](docs/assets/artifact-preview.png)](docs/assets/artifact-preview.png) | **In-place artifact preview** — read a deliverable without leaving the session. |
 | [![workspace](docs/assets/workspace-panel.png)](docs/assets/workspace-panel.png) | **Workspace browser** — the task's whole working tree, filtered per subtask, one-click zip export. |
-| [![org](docs/assets/org-page.png)](docs/assets/org-page.png) | **Digital employees** — departments and named employees, each an agent definition (persona, skills, duty) hot-injected into the subagent registry; dispatch by name with `Task(subagent_type="xiaoming")`. |
+| [![org](docs/assets/org-page.png)](docs/assets/org-page.png) | **Digital employees** — departments and named employees, each an agent definition (persona, skills, duty) hot-injected into the subagent registry; dispatch by name with `Task(subagent_type="xiaoming")`, or type `@` in the composer to pick an employee (suggestions ranked by how often and how recently you chose them). |
 | [![skills](docs/assets/skills-page.png)](docs/assets/skills-page.png) | **Skills library** — local and marketplace skills (agentskills.io `SKILL.md`), lifecycle states, and a suggestion loop that turns your corrections into reviewable skills. |
 | [![resources](docs/assets/resource-hub.png)](docs/assets/resource-hub.png) | **Resource hub** — every resource is a `Resource.md`; credentials bind from the encrypted vault **by reference** and inject into the task environment as `LOADN_SVC_*` variables. |
 | [![drawer](docs/assets/resource-drawer.png)](docs/assets/resource-drawer.png) | **Resource drawer** — structured form ↔ markdown source, two-way live sync, with a preview of exactly what the agent will see. |
@@ -162,6 +170,32 @@ grind mode (verbal-delivery interception plus artifact existence checks);
 last-call usage accounting; and context-overflow self-rescue via forced
 compaction.
 
+### Scheduled work, acceptance and approvals
+
+- **Acceptance gate** — up to five verify commands per session, configured in
+  the properties panel (invisible to the agent), run after every turn that
+  completes, in a separate process group; the exit code is the verdict and is
+  shown as a badge on the turn. Auto-continue (opt-in per session) reads it:
+  a failed gate makes the next continuation say "fix acceptance first", and a
+  bare "done" claim from a turn with zero writes is flagged.
+- **Goal contract for wake-ups** — scheduled jobs carry a goal and success
+  criteria; each wake-up prompt opens with a goal reconciliation instead of
+  replaying the history narrative. A reply that starts with
+  【等待用户裁决】 auto-pauses that session's scheduled jobs until you answer.
+- **Dormant guard** — five consecutive ultra-short wake-up replies (nothing
+  to report) auto-pause the session's jobs and notify you; 7×24 monitoring
+  jobs opt out per job with the "exempt from dormant" flag.
+- **Scheduling hygiene** — machine-slug labels never reach the user-facing
+  stream (they fall back to the task title), done jobs are garbage-collected
+  after 7 days, and `loadn-web schedule add --replace-same-label` replaces
+  active jobs carrying the same label (paused jobs are left alone).
+- **Approvals** *(unreleased — on `main`, not in the v0.7.83 PyPI wheel yet)*
+  — approving on the Web injects the one-time confirm code into the session
+  for you (steered into a running turn, or queued as the next one); opening
+  or returning to a session re-pulls pending approvals.
+- **Uploads** — attachments up to 2 GB, with a client-side size precheck so
+  oversized files fail before any bytes are sent.
+
 ### Execution security
 
 Security is treated as four multiplied terms: sandbox, control points,
@@ -187,7 +221,7 @@ flowchart LR
 
 ### Quality
 
-- 1837 tests with zero API calls (fake-provider driven) at ≥83% line
+- 1884 tests with zero API calls (fake-provider driven) at ≥83% line
   coverage.
 - Mutation testing: 4055 injected bugs across 47 core files with a 78% kill
   rate, plus a weekly mutation gate in CI. See
@@ -381,6 +415,7 @@ spawn `loadn` instead:
 | [docs/RELEASE.md](docs/RELEASE.md) | Deployment, upgrade, rollback |
 | [docs/ATTACK_SURFACE.md](docs/ATTACK_SURFACE.md) | Attack surface and AI-BOM |
 | [docs/compat.md](docs/compat.md) | Compatibility notes |
+| [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md) | Known-issues ledger: environment-level faults, root-caused vs. bypassed |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [ROADMAP.md](ROADMAP.md) | Roadmap and pending milestones |
@@ -423,7 +458,7 @@ deny/allow rules in `.loadn/settings.json`.
 `0` for success; `1` for any `error_*` result.
 
 **Do the tests call paid APIs?**
-No. All 1837 tests run against the fake provider with zero API calls.
+No. All 1884 tests run against the fake provider with zero API calls.
 
 **How are the engine, platform, and desktop related?**
 One monorepo, three product forms: the `loadn` engine, the `loadn-web`

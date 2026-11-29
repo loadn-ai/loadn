@@ -10,9 +10,9 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![Code Style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-1837%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
+[![Tests](https://img.shields.io/badge/tests-1884%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
 
-**[简体中文](README.zh-CN.md)** | English
+**简体中文** | [English](README.md)
 
 > 天行健，OldMan；地势坤，LoadN。
 
@@ -37,7 +37,7 @@ Anthropic 形态或 OpenAI 兼容端点，不依赖任何外部服务。
 | 📋 **先规划后执行** | 规划模式：新会话默认「自动」——复杂任务先产出结构化计划卡，规划轮只读由平台强制（写文件、跑脚本、派子代理都被拦住），批准后才动手；不满意点「打回修改」——计划 v2、v3… 循环修订。 |
 | 🔐 **七层安全** | 保险库（AES-GCM）→ bash-AST 策略 → 出口白名单代理 → 文件系统沙箱 → 不可逆动作审批码 → 蜜罐+哈希链审计 → 供应链信任门。全确定性、fail-closed，执行路径上没有 LLM。 |
 | 🧩 **模型层任意形态** | Anthropic 形态 SSE（GLM、Anthropic）或 OpenAI 兼容（DeepSeek、vLLM、LiteLLM…），一个适配层搞定。引擎运行时单依赖：`httpx`。 |
-| 🧪 **按基础设施标准测试** | 1837 个测试、零 API 调用、≥83% 覆盖率；47 个核心文件注入 4055 个变异、78% 杀伤率，CI 周度突变门禁。 |
+| 🧪 **按基础设施标准测试** | 1884 个测试、零 API 调用、≥83% 覆盖率；47 个核心文件注入 4055 个变异、78% 杀伤率，CI 周度突变门禁。 |
 
 ### 一个仓库，三种产品形态
 
@@ -48,11 +48,17 @@ Anthropic 形态或 OpenAI 兼容端点，不依赖任何外部服务。
 | `desktop/` | 桌面发行版：Tauri 壳 + Debian rootfs，整个执行域运行在 macOS / Windows 内的 Linux 虚拟机中 | `desktop/image/` 构建流水线 |
 | `ui/` | 管理中心 React 前端（安全 / 资源 / 组织面板） | `cd ui && npm run build` |
 
-**状态。** v0.7.x（beta），持续维护中。CLI argv 契约、`stream-json`
-方言与配置键遵循语义化版本；破坏性变更随每次 minor 发布在
-[CHANGELOG.md](CHANGELOG.md) 中预告。
+**状态。** v0.7.x（beta），持续维护中；最新发版 v0.7.83（已在 PyPI）。本
+README 跟随 `main`——[Unreleased](CHANGELOG.md#unreleased) 下的条目尚未
+进入 PyPI wheel。CLI argv 契约、`stream-json` 方言与配置键遵循语义化版本；
+破坏性变更随每次 minor 发布在 [CHANGELOG.md](CHANGELOG.md) 中预告。
 
 ## 规划模式——只读规划，人来裁决
+
+> 规划模式随 v0.7.83 PyPI wheel 发布，为可选开启。下文两项行为——新会话
+> 默认「自动」、规划轮只读由*平台强制*——连同「打回修改」，目前仅在
+> `main` 上、列于 [Unreleased](CHANGELOG.md#unreleased)，尚未进入任何
+> PyPI wheel。
 
 ![规划模式：agent 完成只读探索后给出结构化计划卡——目标/步骤/涉及文件/风险/待确认问题——等待批准或放弃](docs/assets/plan-mode.png)
 
@@ -79,7 +85,7 @@ agent **只读**探索工作区（不写、不改、不删——由平台强制�
 | [![产物](docs/assets/artifacts-panel.png)](docs/assets/artifacts-panel.png) | **产物面板** —— 会话产出的每一份交付物，可预览 / 下载 / 分享 / 导出 html/docx。 |
 | [![预览](docs/assets/artifact-preview.png)](docs/assets/artifact-preview.png) | **产物就地预览** —— 不离开会话直接读交付物。 |
 | [![工作区](docs/assets/workspace-panel.png)](docs/assets/workspace-panel.png) | **工作区浏览器** —— 任务完整工作树，按子任务过滤，一键打包 zip。 |
-| [![组织](docs/assets/org-page.png)](docs/assets/org-page.png) | **数字员工** —— 部门树+具名员工，每个员工是一个 agent 定义（人设/技能/职责），热注入子代理注册表；点名派发 `Task(subagent_type="xiaoming")`。 |
+| [![组织](docs/assets/org-page.png)](docs/assets/org-page.png) | **数字员工** —— 部门树+具名员工，每个员工是一个 agent 定义（人设/技能/职责），热注入子代理注册表；点名派发 `Task(subagent_type="xiaoming")`；或在输入框键入 `@` 选员工（候选按你选用的频次与最近选用时间排序）。 |
 | [![技能](docs/assets/skills-page.png)](docs/assets/skills-page.png) | **技能库** —— 本地与市场技能（agentskills.io `SKILL.md`），生命周期状态；纠错建议闭环把你的修正变成可审技能。 |
 | [![资源](docs/assets/resource-hub.png)](docs/assets/resource-hub.png) | **资源 Hub** —— 每个资源就是一份 `Resource.md`；凭证从加密保险库**按引用**绑定，以 `LOADN_SVC_*` 变量注入任务环境。 |
 | [![抽屉](docs/assets/resource-drawer.png)](docs/assets/resource-drawer.png) | **资源抽屉** —— 结构化表单 ↔ markdown 源码双向实时同步，并预览 agent 实际将看到什么。 |
@@ -146,6 +152,26 @@ agent **只读**探索工作区（不写、不改、不删——由平台强制�
 完成门（口头交付拦截+产物存在性检查）；末次调用用量核算；上下文溢出经
 强制压缩自救。
 
+### 调度、验收与审批
+
+- **验收门** —— 每会话最多 5 条 verify 命令，在属性面板配置（agent 不可
+  见），每个完成的 turn 之后在独立进程组里运行；退出码即裁决，以徽章挂在
+  该 turn 上。自动续跑（会话内按需开启）读取这一裁决：验收门未过，下一次
+  续跑就得先说「先修验收」；零写入的 turn 光说一句「做完了」会被标记。
+- **唤醒的目标契约** —— 定时任务带目标与成功标准；每次唤醒提示词以目标
+  对账开场，而不是重播历史叙述。回复以【等待用户裁决】开头的，该会话的
+  定时任务自动暂停，直到你答复。
+- **休眠守卫** —— 连续 5 次超短唤醒回复（无事可报）即自动暂停该会话的
+  定时任务并通知你；7×24 监控类任务可按任务勾选「豁免休眠」退出该机制。
+- **调度卫生** —— 机器 slug 标签不会出现在面向用户的流里（回退为任务
+  标题）；已完成的任务 7 天后回收；`loadn-web schedule add
+  --replace-same-label` 会替换带同一标签的活跃任务（已暂停的不动）。
+- **审批** *（未发版——仅在 `main`，尚未进入 v0.7.83 PyPI wheel）* ——
+  在 Web 上批准后，一次性确认码由平台替你注入会话（插进正在运行的 turn，
+  或排队作为下一个 turn）；打开或回到会话时会补拉待处理审批。
+- **上传** —— 附件最大 2 GB；客户端预检大小，超限文件在发出任何字节之前
+  就失败。
+
 ### 执行安全
 
 安全被当作四个相乘的项：沙箱、控制点、保险库、审计。执行路径上没有任何
@@ -170,7 +196,7 @@ flowchart LR
 
 ### 质量
 
-- 1837 个测试、零 API 调用（fake provider 驱动）、≥83% 行覆盖率。
+- 1884 个测试、零 API 调用（fake provider 驱动）、≥83% 行覆盖率。
 - 突变测试：47 个核心文件注入 4055 个变异、78% 杀伤率，CI 周度突变门禁。
   详见 [tests/TEST-PLAN.md](tests/TEST-PLAN.md) §7。
 
@@ -357,6 +383,7 @@ asyncio.run(main())
 | [docs/RELEASE.md](docs/RELEASE.md) | 部署、升级、回滚 |
 | [docs/ATTACK_SURFACE.md](docs/ATTACK_SURFACE.md) | 攻击面与 AI-BOM |
 | [docs/compat.md](docs/compat.md) | 兼容性说明 |
+| [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md) | 已知问题台账：环境级故障、已定根因 vs 已绕过 |
 | [docs/adr/](docs/adr/) | 架构决策记录 |
 | [CHANGELOG.md](CHANGELOG.md) | 发布历史 |
 | [ROADMAP.md](ROADMAP.md) | 路线图与待办里程碑 |
@@ -395,7 +422,7 @@ use` 错误（stderr、exit 1），supervisor 按字面匹配即可。
 成功 `0`；任何 `error_*` 结果 `1`。
 
 **测试会调用付费 API 吗？**
-不会。全部 1837 个测试跑在 fake provider 上，零 API 调用。
+不会。全部 1884 个测试跑在 fake provider 上，零 API 调用。
 
 **引擎、平台、桌面版是什么关系？**
 一个 monorepo 三种形态：`loadn` 引擎、`loadn-web` 平台（CLI 入口

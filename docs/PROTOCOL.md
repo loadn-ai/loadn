@@ -13,14 +13,27 @@
 
 ```
 loadn -p --verbose --output-format stream-json \
+  --dangerously-skip-permissions --permission-mode bypassPermissions \
+  --effort E \
   [--session-id <uuid4> | --resume <uuid4>] \
-  [--model M] [--effort E] [--max-turns N] [--no-compact] \
+  [--model M] [--max-turns N] [--no-compact] \
   [--disallowedTools T]... \
-  PROMPT
+  -- PROMPT
 ```
 
 - `PROMPT` 恒为 `argv[-1]`——**webui 侧调用纪律**（`engines/loadn.py build_argv` 强制）；
   引擎侧 argparse 现状允许 flag 后置，契约测试锁调用侧形态。
+- `--effort E` 恒传：值取 `TurnCall.effort`，缺省回落 `claude.effort` 配置
+  （`engines/loadn.py` build_argv）；`--dangerously-skip-permissions
+  --permission-mode bypassPermissions` 同为恒传固定对。
+- `--` 终结符恒插在 PROMPT 之前：以 `-` 开头的单词消息不被 argparse 当 flag
+  劫持；全部旗标位于 `--` 之前（契约测试锁定 `--disallowedTools` 在 `--` 前，
+  tests/contract/test_contract_loadn.py）。argv[-1]=PROMPT 契约不变。
+- 引擎另有、webui 现不传的旗标（仅经 `engines.loadn.extra_args` 配置透传）：
+  `--fork`（配 `--resume`：复制到新会话 id）、`--yolo`（`--dangerously-skip-permissions`
+  别名）、`--append-system-prompt`、`--grind` / `--budget-minutes`（死磕完工自检）、
+  `--no-plan`（禁用并行拆分调度，直跑）、`--protocol v1|v2`（§7）。真源
+  `loadn/cli/main.py build_parser`。
 - stream-json 输出必须伴 `-p`（无头模式），否则引擎 exit 2。
 - `--dangerously-skip-permissions --permission-mode bypassPermissions`：执行面
   权限由平台策略层（W1 policy，模型之外）接管，引擎侧全放行。
@@ -38,13 +51,17 @@ loadn -p --verbose --output-format stream-json \
 
 | 事件 | 硬/软 | 契约 |
 |---|---|---|
-| `system` (subtype=init/heartbeat) | 软 | init 携 session_id/model/tools（tools=**spawn 时点快照**：MCP 懒加载（§8 env）运行中物化的工具不补录进该列表） |
+| `system` (subtype=init/heartbeat) | 软 | init 携 session_id/model/tools/mcp_servers（tools=**spawn 时点快照**：MCP 懒加载（§8 env）运行中物化的工具不补录进该列表；mcp_servers 现恒为 `[]`）；heartbeat 携 `ts` |
 | `assistant` | 软 | message.content blocks：text / tool_use / thinking |
 | `user` | 软 | tool_result 回填 |
-| `stream_event` | 软 | 仅 `--verbose` 下逐 delta |
-| `steer` | 软 | 插话消费回执（§5） |
-| `plan` / `todos` | 软 | loadn 特有 |
-| **`result`** | **硬** | 必含 `usage` / `modelUsage`（每模型 costUSD）/ `num_turns` / `total_cost_usd` / `subtype` / `session_id` |
+| `stream_event` | 软 | 仅 `--verbose` 下逐 delta；携 `event` / `parent_tool_use_id`（恒 null） |
+| `steer` | 软 | 插话消费回执（§5）：`{session_id, text}`（text 截 4000 字） |
+| `plan` / `todos` | 软 | loadn 特有。`plan`：`{session_id, parallelizable: bool, subtasks, reason}`（planner 判定随首轮外发）；`todos`：`{session_id, todos: [{id, subject, status∈pending/in_progress/completed, activeForm}]}`（TodoWrite 成功即外发） |
+| `subagent_thinking` / `subagent_text` | 软 | loadn 特有、纯增量（旧宿主不识即跳过；**未收录 manifest**，无 since/durable 位）。`{session_id, n, text}`，thinking 另携 `cum`（累计字数）——webui 渲染「子N 思考中… 已 N 字」折叠卡（engine.py `_consume`） |
+| **`result`** | **硬** | 必含 `usage` / `modelUsage`（每模型 costUSD）/ `num_turns` / `total_cost_usd` / `subtype` / `session_id`；另恒携 `result`（终文）与 `duration_ms` |
+
+真源：`loadn/cli/stream_json.py StreamJsonEmitter`（唯一出口）；契约白名单
+`tests/contract/test_contract_loadn.py`（8 类）与 `loadn/protocol/manifest.json`。
 
 判死兜底信号之一：15s 内 exit 1 且无 usage → webui 判 fresh 会话秒拒。
 
@@ -58,9 +75,11 @@ Task 工具（SubagentManager）在 `assistant`/`user` 事件里以三段形状�
 | 子活动转发 | `assistant` → `tool_use` / `user` → `tool_result` | 块名改 `子N·<原工具名>`，id 保持子代理内部 id（结果回填按原 id 配对） |
 | 结束卡 | `user` → `tool_result` | `tool_use_id="sub_N"`、`content=text≤2000`、`is_error=(subtype≠success)` |
 
-- `agent_name`（v1.1 起）：引擎从 `AGENT_NAME_POOL`（小说人物人名池，
-  `loadn/constants.py`）确定性轮转取名，回合内撞名追加 `·N` 后缀——供宿主
-  UI 拟人展示。缺该键的旧流按 `子N` 回退展示。
+- `agent_name`（v1.1 起）：引擎取名三级——点名数字员工名（org def 命中）直用
+  → `$LOADN_HOME/temp_pool.json` 临时工池随机取（webui recruit/retire 全量
+  重写，引擎只读）→ 池空回落 `AGENT_NAME_POOL`（`loadn/constants.py`）确定性
+  轮转；回合内撞名追加 `·N` 后缀（`loadn/core/subagent.py _pick_name`）——供
+  宿主 UI 拟人展示。缺该键的旧流按 `子N` 回退展示。
 - `子N·` 前缀与 `sub_N` id 体系是归属配对的唯一约定，**不随版本变更**。
 - 宿主（webui）派生的 `agent_id`/`agent_n`/`agent_role` 等结构化字段不属
   本契约——宿主内部消费面，随宿主版本演进。
@@ -96,8 +115,9 @@ engines/opencode.py 适配器；NDJSON→stream-json 状态适配，result 恒�
 
 ## 5. 插话 steer（v1 = env 通道，如实固化）
 
-- env `LOADN_STEER_FILE`（旧 `HAHANESS_STEER_FILE` fallback 一版）显式指定
-  NDJSON 文件路径——**不进 argv，引擎不猜 workspace 约定**。
+- env `LOADN_STEER_FILE` 显式指定 NDJSON 文件路径——**不进 argv，引擎不猜
+  workspace 约定**。旧名 `HAHANESS_STEER_FILE` fallback **已退役**（rev19 品牌
+  统一：仅设旧名时插话不被消费，契约测试锁定 `test_protocol_steer_env_legacy_fallback`）。
 - webui（engine.py）向该文件逐行 append `{"ts","text"}`；每个会话独立文件
   `<ws>/.steer.<sid>.jsonl`（共享工作区多任务不串台）。
 - 引擎每轮 LLM 调用前增量轮询：构造时刻文件大小为 offset（启动前内容不
@@ -131,11 +151,12 @@ loadn 引擎 SessionStart/SessionEnd hooks **无触发点**（声明不支持直
 
 | env | 语义 | 默认 | 旧名 fallback |
 |---|---|---|---|
-| `LOADN_HOME` | 引擎数据根（sessions/transcript/session.db） | `~/.loadn`（首启从 `~/.agent` 自动搬迁） | `HAHANESS_HOME` |
-| `LOADN_STEER_FILE` | 插话文件（§5） | —（缺省即功能关闭） | `HAHANESS_STEER_FILE` |
-| `LOADN_PROVIDER` | provider 覆盖（fake/anthropic/…） | — | `HAHANESS_PROVIDER` |
-| `LOADN_STEALTH` | GLM 通道 CC 伪装 | — | `HAHANESS_STEALTH` |
-| `LOADN_WEBUI_HOME` | **平台**数据根（DB/workspace/config） | monorepo 根 | — |
+| `LOADN_HOME` | 引擎数据根（sessions/transcript/session.db） | `~/.loadn`（首启从 `~/.agent` 自动搬迁） | `HAHANESS_HOME`（已退役，rev19） |
+| `LOADN_STEER_FILE` | 插话文件（§5） | —（缺省即功能关闭） | `HAHANESS_STEER_FILE`（已退役，rev19） |
+| `LOADN_PROVIDER` | provider 覆盖（fake/anthropic/…） | — | `HAHANESS_PROVIDER`（已退役，rev19） |
+| `LOADN_STEALTH` | GLM 通道 CC 伪装 | — | `HAHANESS_STEALTH`（已退役，rev19） |
+| `LOADN_BASE_URL` / `LOADN_API_KEY` | webui `engines.loadn.base_url` / `api_key` 配置经 spawn env 注入引擎（`engines/loadn.py build_env`） | — | — |
+| `LOADN_WEBUI_HOME` | **平台**数据根（DB/workspace/config） | `~/.loadn-data`（`loadn_webui/config.py ROOT`） | — |
 | `LOADN_USER_MEMORY` | 用户级跨项目记忆域（P4：`_user/` 全局域，注入 `[user-memory]` 段；归属=第一人称偏好词表∧无项目指称） | `on` | — |
 | `LOADN_MCP_LAZY_TOOL_THRESHOLD` | MCP 工具懒加载阈值：单 server 工具数超此值只注入 ToolSearch 索引（enum=name+首句@server），经其按需物化；`0`=关 | `15` | — |
 
@@ -159,9 +180,9 @@ loadn 引擎 SessionStart/SessionEnd hooks **无触发点**（声明不支持直
 
 | 事件 | 方向 | 契约 |
 |---|---|---|
-| `permission_request` | 引擎→宿主 | `{tool, input, reason, params_hash}`——ask/deny 语义上抛；`params_hash`=入参 sha256 前 16 位（审批规则化回写 P0-4 关联键）；**durable** |
-| `permission_result` | 宿主→引擎 | stdin 注入 `{allow, rule_id?}`（rule_id 非空=已规则化，引擎后续同形调用不再上抛） |
-| `tool_use_failure` | 引擎→宿主 | 工具执行失败终态（PostToolUseFailure 语义；v1 桥=user 的 tool_result is_error 形态照发） |
+| `permission_request` | 引擎→宿主 | `{tool, input, reason, params_hash}`——ask/deny 语义上抛；`params_hash`=入参 sha256 前 16 位（审批规则化回写 P0-4 关联键）；**durable**。webui `_consume` 转发 publish（session_events+SSE 落盘） |
+| `permission_result` | 宿主→引擎 | **声明位，引擎侧尚未实现**：manifest 收录、无 stdin 消费代码（`loadn/` 全库仅 `protocol/__init__.py` 提及）。设计形态 `{allow, rule_id?}`（rule_id 非空=已规则化，引擎后续同形调用不再上抛） |
+| `tool_use_failure` | 引擎→宿主 | `{tool, tool_use_id, reason}`——工具执行失败终态（PostToolUseFailure 语义；v1 桥=user 的 tool_result is_error 形态照发）。与 permission_request 成对时先请求后终态；webui `_consume` 转发 publish |
 
 ### 7.3 v1 桥（`manifest.v1_bridge`）
 
@@ -171,8 +192,10 @@ v2 事件在 v1 流的映射：`tool_use_failure`→`user`（既有回填行为�
 
 ### 7.4 能力位演进
 
-能力协商仍以 webui 侧 EngineSpec 为准（§4）；v2 的 `system.init` 追加
-`protocol: 2` 字段（v1 无此字段——宿主按存在性探测）。
+能力协商仍以 webui 侧 EngineSpec 为准（§4）。**现状**：`system.init` 不带
+`protocol` 字段（`StreamJsonEmitter.send_init` 无此逻辑）——宿主不能靠 init
+探测版本；协议版本以 spawn 侧 `--protocol` 参数为唯一真源（webui 现不传，
+默认 v1）。"init 追加 `protocol: 2`" 仍是演进候选，非现行行为。
 
 ## 8. 传输：stdio 直连 / UDS daemon（P2-1）
 
@@ -185,7 +208,10 @@ v2 事件在 v1 流的映射：`tool_use_failure`→`user`（既有回填行为�
   连接级 token 写 `var/engine.token`（0600）。attach 首行
   `{"auth": token, "session_id": sid}`；其后每行 `{"type":"run","prompt":…}`
   为一个 turn 请求，事件流回写该连接并镜像同会话其他连接。
-- 鉴权：错/缺 token 立即断（`{"type":"error","error":"auth failed"}`）。
+- 鉴权：错 token 立即断（`{"type":"error","error":"auth failed"}`）；token 对
+  但缺 `session_id` → `{"type":"error","error":"session_id required"}`；引擎
+  构建失败 → `{"type":"error","error":"engine init failed"}`（`transport/daemon.py`）。
+- 请求行：`{"type":"run","prompt":…}`=一个 turn；`{"type":"detach"}`=主动断开。
 - 断连语义：连接断开→引擎收尾当前 turn 后挂起（AgentCore 存活，cache
   warmer 全量生效——P1-6 的长命进程前提）；重连同 sid 续作。
 - 桥：`loadn daemon-bridge`（env `LOADN_ENGINE_SOCK`）——宿主 spawn 桥

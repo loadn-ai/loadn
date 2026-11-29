@@ -14,6 +14,14 @@
 | 已根治 | r fetch / _extract_main | bs4≥4.13 `decompose()` 清空元素属性 × `find_all(True)` 快照残留已销毁后代 → `el.get()` 崩 `AttributeError`（github.com 全域必现） | v0.7.43 生产实证（10-22，a060 复盘发现） | `333c55d`：循环首跳过 `attrs is None/_decomposed` | 4.10 无此行为故部分环境潜伏；回归测试 + 336KB 真实样本验证 |
 | 已根治 | MCPTool 空结果占位 | `browser_get_text` 等远端工具成功但零文本时返回无语义 `"(ok)"`——「页面为空/工具无输出/非文本块」不可分辨 | a060 任务（10-22） | 同日本仓修复：`_text_of(res) or "(ok)"` → 三态自解释占位（空页面/无输出、非文本块计数+类型、文本原样） | **定性反转**：非 sandbox 缺陷——mcp-server-browser（字节开源，AIO 容器 21111）对风控空白页如实返回空文本；锅在本仓包装层。外部观察（非必须）：空文档可标注 empty document |
 | 待观察 | fetch CDP 兜底 | 重页 45s 渲染超时（github.com 实证）；正文过短现已带降级产物（title/meta/短正文） | a060 任务（10-22） | 降级产物已落（本批）；超时参数待评估 | note 带白名单直连提示，agent 可 curl 直连。另：宿主 9222（r fetch CDP 用，workdaddy-browser 容器）与 sandbox 容器内 9222 是**两个浏览器实例**——a060「fetch CDP 失败但 sandbox 浏览器成功」即此差异 |
+| 已根治 | 记忆抽取通道 | 跨会话 boundary 死锁：会话轮换恢复的【定时唤醒】头 / handover 段被抽取锚定后，锚在后续会话永远失效——抽取每轮空转，记忆功能静默失效 | v0.7.82 前生产实证 | v0.7.82 `864a614`：锚失效回落全量并留 `memory_boundary_reset` 审计痕；直写/忘掉分流前置（不再依赖抽取通道）；引擎注入段过滤 | tests/test_memory.py +5 跨会话回归用例 |
+| 已根治 | CLI 审批接线 | 受控子命令的审批参数靠手工双写，漏声明 → enforce 下死锁、warn 下静默绕过审批门 | 2026-11-04 生产实证（`r account --set`） | v0.7.74 `8b5fe16` 修单点；v0.7.82 `e301e0c` 根治——`R_GATED_COMMANDS` 注册表单一真源 + `_add_approval_args()` 统一注入 + 门函数 fail-fast（漏接即拒并审计）+ `--del` 补门 | tests/security/test_a3_cli_wiring.py（注册表遍历 / fail-fast / roundtrip e2e） |
+| 绕过中 | release build 脏树门禁 | 门禁按 `git status --porcelain` 全量判，**未跟踪目录也算**——本机工作树里他人留下的未跟踪目录会直接拒发 | v0.7.83 发版（2026-11-20） | 绕过=`git stash -u` 临时收起、build 后 `git stash pop` | 根治候选（待拍板）：门禁只看已跟踪文件的改动，或把本机专用目录移出仓库 |
+| 待观察 | release build 前端产物属主 | `ui/dist/assets` 属主为 root（此前以 root 跑过一次发版 build），换普通用户复跑 build 失败 | v0.7.82 发版（2026-11-17） | chown 回运行用户后复跑通过 | 根因=曾以 root 执行 build；再出现按同法处置 |
+| 绕过中 | Task 工具（子代理派发） | 主控直调 `Task` 吃引擎通用保险丝 `tool.timeout_s or 300`（`loadn/core/loop.py`），而 Task 未声明自己的超时——子代理单次模型调用长思考即可耗尽预算被掐：成果不回传、被掐时在跑的命令进程泄漏 | 2026-11-19 起生产实证（直调 20 次掐 8 次，全是点名数字员工的长任务） | 绕过=子任务拆小、明确轮次预算、被掐由主会话补做 | **未修**。止血方案（Task 不限时或 3600s + 取消时回收子进程）待拍板 |
+| 外部组件 | LLM 网关（GLM） | 偶发挂死：请求回 200 头后长时间无 body；或单次调用长思考一两百秒不吐片 | v0.7.70 前生产实证（500–1231s） | v0.7.70 `a4927b3` 首响限时兜底（超时掐断并重试）；2026-11-26 抽样近 7 天 4380 次调用 ≥240s 占 0.09% | 展示盲区（重试不可见 / 文案笼统）待拍板；与上条 Task 超时同根因 |
+| 待观察 | 测试基线 | 开发机全量 11 例失败（2026-11-23：1867 passed / 11 failed；2026-11-29 复测 1868 passed / 11 failed，失败集合相同）= 6 例提示词断言欠账（test_context_sections ×4 / test_fingerprint / test_permissions_context，单独跑也红）+ 2 例上游既有 + 3 例时序类（单独跑绿、全量才红） | — | 时序类已用 `LOADN_TEST_NO_SCHEDULER` 关掉服务端调度循环，竞态窗口仍窄存 | 清零计划见 ROADMAP「测试基线失败清零」；对照新批次时勿把这 11 例误判为新增失败 |
+| 待观察 | 回滚 schema 门禁 | `_schema_gate` 仅在 DB 与目标 RELEASE.json **都有** `schema_rev` 时比对，而 `release build` 写的 RELEASE.json 不含该字段——门禁对现行 release 等于不生效 | — | docs/RELEASE.md「回滚门禁」已如实标注现状 | 回滚跨大版本前人工确认目标版本能读当前 DB；修复=build 时写入 schema_rev（待排期） |
 
 ## 流程约定
 

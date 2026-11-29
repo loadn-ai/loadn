@@ -5,6 +5,14 @@
 > E2E 场景 5→10。迭代纪律与实现队列同（一会话一卡、测试全绿、
 > 勾台账、commit+merge+push）。
 
+> **现状核对（2026-11-29）**：全量收集 **1884** 例（`pytest --collect-only -q`；
+> tests/ 顶层 1581 + security 271 + contract 21 + e2e_ui 10 + e2e 1）。
+> CI（`.github/workflows/ci.yml`）：`coverage` job 双包
+> `pytest -q --cov=loadn --cov=loadn_webui --cov-report=term --cov-fail-under=83`；
+> `webui` job 单包 `--cov=loadn_webui --cov-fail-under=81`；`mutation` job
+> 子集已扩至 8 文件（见 §七·CI 回归门）。本文 §一/§六 的基线、收口数字
+> 均为 2026-09 时点存档，未重测不改。
+
 ## 一、覆盖率缺口清单（实测 2026-09-25，升序）
 
 ### 零覆盖（死区，优先清零）
@@ -51,7 +59,9 @@
 2. marker 对齐：`engine.codemode` 入 taxonomy；`sec.e3`/`engine.turndiff`/
    `engine.memory`/`engine.repair`/`engine.warmer` 补 pytestmark
 3. CI：loadn 包覆盖率 job（`--cov=loadn --cov-report=xml` + fail-under
-   从 78 起步每卡收紧）；taxonomy profiles（smoke-ci/nightly）从纯文档
+   从 78 起步每卡收紧；实际落地为双包 `--cov=loadn --cov=loadn_webui
+   --cov-report=term --cov-fail-under=83`，ci.yml `coverage` job，2026-11-29
+   核对）；taxonomy profiles（smoke-ci/nightly）从纯文档
    变可执行 marker 档
 4. conftest：`_trust_tmp_workspaces` 语义注释固化；subprocess coverage
    追踪（COVERAGE_PROCESS_START）若轻量可行
@@ -155,9 +165,11 @@ canary 57/policy 59/truststore 56/approve 51（总 55.5%）——与原值差异
 ### CI 回归门
 
 `.github/workflows/ci.yml` `mutation` job：周跑（周一 04:23 UTC）+
-workflow_dispatch，代表性子集（canary/multiedit/turn_diff/net_policy）
-逐文件杀伤率下限（55/60/65/75%，留 5-10pp 防抖动）；全套 600+ 变异
-按台账队列本地跑。
+workflow_dispatch，代表性子集逐文件杀伤率下限（留 5-10pp 防抖动）。
+子集原为 M1-M5 四文件（canary 55/multiedit 60/turn_diff 65/
+net_policy 75%），现扩至 8 文件（+compactor 60/memory 50/anthropic 72/
+cassette 55%，M6 批）；全套（累计 47 文件 4055 变异，见 M7 末行）
+按台账队列本地跑。（2026-11-29 核对 ci.yml `floors` 表）
 
 ### M6 功能批（2026-09-27/28，用户拍板扩展到功能/交互/逻辑面）
 
@@ -206,7 +218,7 @@ scheduler PATCH 全链（局部键/new_session 型别门/触发改期矩阵/done
 | backup.py | 98%（51/52） | 1 活=保留期常数 |
 | settings_admin.py | 95% | 补局部键×6+范围门×3 |
 | workspace.py | 95% | MCP 注入门+哨兵序修复（真 bug #12） |
-| api/routes.py | 78%（446/573） | scheduler PATCH 11 杀；余=分页常数(54)+or-回退(38) |
+| api/routes.py（单文件已不存在，现对应 loadn_webui/api/routes/ 包；2026-11-29 核对） | 78%（446/573） | scheduler PATCH 11 杀；余=分页常数(54)+or-回退(38) |
 
 **累计：47 文件 4055 变异，总杀伤 77.9%**（M0-M6 41 文件 2589 + M7 10 文件 1275）。
 resources.py(342) 外部端点面维持 backlog（需真端点/重桩）。

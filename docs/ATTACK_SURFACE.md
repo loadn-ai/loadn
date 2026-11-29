@@ -1,12 +1,13 @@
 # loadn 默认配置攻击面清单 v2 + AI-BOM（W6.5 交付物，1.0.0 终版）
 
 日期：2026-09-22 ｜ 基线：monorepo 1.0.0 ｜ 口径：默认配置（factory defaults）逐面盘点
+现状核对（2026-11-29）：版本线已于 2026-09-23 降回 0.x（1.0.0→0.3.0），最新发版 v0.7.83（2026-11-20）；本次仅更新 §三 测试体系数字与 #1 宽限期表述，其余各面未重审。
 
 ## 一、攻击面清单（默认配置）
 
 | # | 面 | 暴露 | 默认防线 | 残余风险（诚实） |
 |---|---|---|---|---|
-| 1 | Web API（127.0.0.1:8792） | 本机进程/反代 | token 强制（14 天宽限）+常量时间比较；Host 白名单；管理面 X-Loadn-Admin；SSE ticket；CSRF 免疫（自定义头） | 宽限期内无凭证放行（2026-10-06 到期 enforce）；?token= 兼容通道在日志/历史留痕 |
+| 1 | Web API（127.0.0.1:8792） | 本机进程/反代 | token 强制（14 天宽限）+常量时间比较；Host 白名单；管理面 X-Loadn-Admin；SSE ticket；CSRF 免疫（自定义头） | 宽限期内无凭证放行（14 天自 var/server_token mtime/首次生成起算，人配 server.token 则立即 enforce——`loadn_webui/config.py` resolve_runtime_token；W6.5 作者机到期日 2026-10-06 已过，各实例各自计时，2026-11-29 核对）；?token= 兼容通道在日志/历史留痕 |
 | 2 | /share/<token> 公开只读 | 公网（VPS 反代） | 80-bit URL token+CSP sandbox+nosniff | URL 即凭证（设计取舍，攻击面清单如实披露） |
 | 3 | 执行面文件系统 | 引擎进程 | bwrap 全引擎（usr/etc ro+workspace rw+档案单会话+敏感路径物理不挂；claude/opencode 各自运行时+档案矩阵） | /tmp 与系统临时区可写（误删兜底=快照回滚） |
 | 4 | 执行面网络 | 引擎进程 | **unshare-net 物理断网**+唯一出口 unix socket 代理（uds 桥）；CONNECT 按 SNI/明文按 Host 判定+全量审计 | 沙箱内 socat 桥为单点（进程级；die-with-parent 同灭）；DNS 由代理侧解析（沙箱内无 DNS 泄露面） |
@@ -29,23 +30,60 @@
 
 引擎侧唯一模型依赖=GLM-5.3；其余模型均在控制域（agent 不可达凭证）。
 
-## 三、测试体系（CI 门禁，pytest-cov 总覆盖 ≥78% 门禁）
+## 三、测试体系（CI 门禁：coverage job 双包 ≥83%、webui job 单包 ≥81%——`.github/workflows/ci.yml`，2026-11-29 核对；实测覆盖率见 CI 运行记录）
 
-**单元**：引擎 319（provider/tools/loop/hooks 单元）+ 平台新增
+**单元**：tests/ 顶层 1581 例（2026-11-29 核对；W6.5 时点记为「引擎 319」
++ 平台新增）——provider/tools/loop/hooks 单元 + 平台新增
 transcript（0%→全函数：SSE 断线恢复兜底）/sandbox 分支（wrap_engine
 claude/opencode/uds 门控）/egress_proxy 主干（CONNECT 隧道允许与拒/
 502/LLM 网关注入断言真 token 到达上游/uds 双监听/Host 分片拒）/
 cli 管理命令（token/vault/audit/policy-check/kill-all 离线）等。
-**集成**：tests/security/ 101 条（A1 红线+误拦护栏+**沙箱内 hook 真拦截**/
-A3 审批防伪造/A4 消毒/B 系供应链/C1 canary/D1 沙箱七面+E2 审计防篡改
-四路/E1 回滚/E3 谎报/E4 毕业考）+ tests/e2e 平台三引擎 API 级。
+**集成**：tests/security/ 271 条/21 文件（2026-11-29 核对；W6.5 时点 101 条）
+（A1 红线+误拦护栏+**沙箱内 hook 真拦截**/A3 审批防伪造/A4 消毒/B 系供应链/
+C1 canary/D1 沙箱七面+E2 审计防篡改四路/E1 回滚/E3 谎报/E4 毕业考）
++ tests/e2e（2026-11-29 核对：目录内仅 test_full_stack.py 收集 1 例，
+cli_e2e/onboard_e2e/tui_e2e.py 为辅助脚本不收集）+ tests/e2e_ui/ 10 例
+（test_auth/test_browser 真浏览器）。
+W6.5 后新增（每条一行；括号内为 2026-11-29 收集用例数）：
+- tests/security/test_a3_cli_wiring.py（10）：A3 CLI 审批接线契约——解析级审批 flag 声明/门函数 fail-fast/负路径 enforce 无码拒/roundtrip e2e
+- tests/security/test_a5_bash_policy.py（13）：A5 Bash 权限 AST 拆解+token 规则 DSL（复合命令绕过全拒/最严者胜/规则自测失败拒载/degraded 回退）
+- tests/security/test_a6_policy_amend.py（5）：A6 审批回写闭环（amend 幂等/flock 并发不丢更新/显式 deny 不可被回写推翻/平台审批链落 policy.json）
+- tests/security/test_a7_net_policy.py（30）：A7 net-policy——URL 凭证脱敏/IP 私网分类/DNS 重绑定（白名单域解析出私网 IP → egress 拒+anomaly 审计）
+- tests/security/test_b5_trust_gate.py（10）：B5 Workspace 信任门（恶意 SKILL.md 不注入/已信任资源篡改回到未信任/headless 跳过项目 hooks/store 损坏 fail-closed）
+- tests/security/test_b6_skills_lock.py（11）：B6 第三方 Skill 供应链锁（无锁拒索引/改一字节拒+rug-pull 退出 1/webui 安装即盖 source 戳写锁）
+- tests/security/test_bashpol_gates.py（7）：bash_policy 突变存活补测（同 severity 平局取第一条/新建分支 and-or/不安全展开检测）
+- tests/security/test_policy_hook_gates.py（13）：policy_check_hook 工具面守卫（写路径守卫整体反转/读工具敏感路径/不可逆告警门）
+- tests/security/test_guard_negatives.py（19）：守卫否定路径（确认码校验跳过/mtime 守卫跳过两处存活变异的补测）
+- tests/security/test_c2_secrets.py（4）：C2 执行域与盘面零平台资源秘密（spawn env 白名单/vault.enc 无明文残留/密钥 0600）
+- tests/security/test_codemode.py（19）：P3-4 codemode 受限执行域（import/eval/open 越权全拒+codemode_blocked 审计/2s 超时/默认关）
+- tests/security/test_browser_cua.py（14）：P2-5 浏览器 CUA（白名单外公网域拒/MCP stdio 协议/.mcp.json 注入门）
+平台层（tests/ 顶层）近期新增：
+- tests/test_exec_domain_gate.py（11）：直跑档位 MCP 执行域门——off 档把 mcp__sandbox__sandbox_execute_bash 写进会话 settings deny，调用即拒并审计
+- tests/test_acceptance_gate.py（8）：AV 验收 gate——verify_cmd 退出码裁决（DB 真源、turn done 后独立进程组）/claim_noop 完成声明预检
+- tests/test_goal_contract.py（10）：目标契约 GC-1..4——对账式唤醒/【等待用户裁决】await 门自动暂停 job
+- tests/test_dormant_gate.py（6）：值守轮 DORMANT 兜底——连续极短回复达限自动暂停+通知
+- tests/test_plan_mode.py（14）：规划模式 PLAN-1/2——plan_mode 开关/计划卡 kv+SSE/decide approve→todos+执行 turn
+- tests/test_plan.py（12）：TaskPlanner 并行拆分调度单测+loop 集成
 **端到端**：tests/e2e/test_full_stack.py——七段用户旅程单测试全栈
 （服务+代理 tcp/uds+沙箱+fake 引擎在场：建会话→沙箱 turn→hook 红线
 拦截→审批确认码全链→快照回滚→kill/unlock→审计链 verify）。
 **本测试轮实际抓出并修复的缺陷**：网关响应头拼接在 content-type 缺失时
 提前断头；沙箱内 hook 因 loadn_webui 源码树未挂载而静默失效；沙箱内
 hook 审计丢失（新增侧车文件+宿主 turn 终回收入账）；两处 `or True`
-废断言。全量 687 passed（覆盖率 81%，CI 阈值 78%）。
+废断言。W6.5 轮全量 687 passed（时点记录：当时覆盖率 81%、CI 阈值 78%）；
+现状（2026-11-29 核对）：全量收集 1884 例（tests/ 顶层 1581 + security 271
++ contract 21 + e2e_ui 10 + e2e 1）；CI 门禁 coverage job
+`pytest -q --cov=loadn --cov=loadn_webui --cov-report=term --cov-fail-under=83`、
+webui job `--cov=loadn_webui --cov-fail-under=81`（test job
+`pytest -q --timeout=300` 矩阵 3.10/3.11/3.12，LOADN_PROVIDER=fake），
+实测覆盖率见 CI 运行记录。开发机全量基线：11 failed（2026-11-23：1867
+passed；2026-11-29 复测：1868 passed，失败集合相同）——6 例提示词断言
+欠账，单独跑也红（test_context_sections ×4 / test_fingerprint /
+test_permissions_context）+ 2 例上游既有
+（test_attachments::test_settings_env_injection、
+test_m6d_units::test_grep_include_matches_subdir）+ 3 例时序类
+（test_scheduler::test_fire_once、test_vault::test_put_get_mask_delete、
+test_w0_security::test_admin_approvals_and_vault_readonly，单独跑绿）。
 
 ## 四、known-gap 清单（终版，按优先级）
 
