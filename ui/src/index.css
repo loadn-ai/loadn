@@ -660,7 +660,10 @@ button:focus-visible, .tab:focus-visible, .chip:focus-visible {
 .fp-hint { color: var(--text-dim); font-size: var(--fs-lg); padding: 40px 0; }
 
 /* ---- 预览内联编辑器（任务1）：透明 textarea + 高亮叠层同构排版 */
-.fe-root { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+/* .fp-body 是 align-items:center——子项不写拉伸会缩成内容宽（只剩工具栏那么窄）；
+   与预览态 .fp-pre 同款 align-self:stretch：编辑区与预览同宽 */
+.fe-root { flex: 1; align-self: stretch; width: 100%; min-width: 0;
+  display: flex; flex-direction: column; min-height: 0; }
 .fe-bar { display: flex; align-items: center; gap: 10px; padding: 8px 16px;
   border-bottom: 1px solid var(--border); background: var(--bg2); flex-shrink: 0; }
 .fe-lang { font-family: var(--mono); font-size: var(--fs-sm); color: var(--accent2);
