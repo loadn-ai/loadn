@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+- **修复：文件编辑器宽度**——`.fe-root` 在 `align-items: center` 的 `.fp-body`
+  下缺少横向拉伸，缩成工具栏内容那么窄（1440 视口下仅 140px）；补
+  `align-self: stretch`，与预览态 `.fp-pre` 同宽（1408px）。
+
 ## [0.7.84] - 2026-12-01
 
 - **修复：CI 转绿**（main 自 10-30 起每一次 push 都红——不是代码回归，是
