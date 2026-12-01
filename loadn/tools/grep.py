@@ -120,6 +120,10 @@ class GrepTool(Tool):
             raise ToolError(
                 f"output_mode 需为 content|files_with_matches|count（收到 {output_mode!r}）")
         root = Path(args.get("path") or str(ctx.cwd))
+        if not root.is_absolute():
+            # 相对 path 以工具上下文 cwd 为基准（而非引擎进程 cwd——二者在
+            # 沙箱/后台任务里可以不同）
+            root = Path(ctx.cwd) / root
         if not root.exists():
             raise ToolError(f"path 不存在：{root}")
         glob_ = args.get("glob")
@@ -163,8 +167,14 @@ class GrepTool(Tool):
         if multiline:
             cmd.append("--multiline")
         cmd += ["--", pattern, root]
+        # rg 的 -g glob 相对其进程 cwd 匹配：不指定 cwd 时继承引擎进程的 cwd，
+        # 带目录前缀的 glob（如 "sub/*"）在搜索根 ≠ 进程 cwd 时全部落空
+        # （rg 13 实证；无 rg 的环境走 _py_scan 不受影响，故 CI 长期不现）。
+        # 以搜索根为工作目录——glob 基准与纯 Python 兜底一致。root 为单文件时
+        # 不切（cwd 须为目录；此时带目录前缀的 glob 无意义）。
         proc = await asyncio.create_subprocess_exec(
             *cmd,
+            cwd=(str(Path(root)) if Path(root).is_dir() else None),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             start_new_session=True, limit=STREAM_LINE_MAX)

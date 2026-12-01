@@ -239,10 +239,13 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[webui,dev]"
       - name: 突变扫描（代表性子集）
+        # 路径须与 scripts/mutate.py 的 TARGET_TESTS 键一致——canary / net_policy
+        # 已随安全平面迁入 loadn_webui/security/；旧路径文件不存在 → 脚本报
+        # 「无结果」→ 下限门必红（与杀伤率无关）
         run: |
           python scripts/mutate.py \
-            --files loadn_webui/canary.py loadn/tools/multiedit.py \
-                    loadn/core/turn_diff.py loadn_webui/net_policy.py \
+            --files loadn_webui/security/canary.py loadn/tools/multiedit.py \
+                    loadn/core/turn_diff.py loadn_webui/security/net_policy.py \
                     loadn/core/compactor.py loadn/core/memory.py \
                     loadn/providers/anthropic.py \
                     loadn/providers/cassette.py \
@@ -251,10 +254,10 @@ jobs:
         run: |
           python - <<'EOF'
           import json, sys
-          floors = {"loadn_webui/canary.py": 55,        # 台账终值 62%
+          floors = {"loadn_webui/security/canary.py": 55,        # 台账终值 62%
                     "loadn/tools/multiedit.py": 60,     # 71%
                     "loadn/core/turn_diff.py": 65,      # 79%
-                    "loadn_webui/net_policy.py": 75,    # 82%
+                    "loadn_webui/security/net_policy.py": 75,    # 82%
                     "loadn/core/compactor.py": 60,      # 66%
                     "loadn/core/memory.py": 50,         # 57%
                     "loadn/providers/anthropic.py": 72, # 79%
