@@ -113,8 +113,16 @@ async def test_attachment_validation(client):
 # ---------------------------------------------------------------- env 注入 + scan 回填
 async def test_settings_env_injection(client, ws_root, monkeypatch):
     from loadn_webui.config import CONFIG
-    monkeypatch.setattr(CONFIG.resources, "proxy",
-                        "http://127.0.0.1:7890")   # 显式注入（默认值已通用化）
+    _proxy = "http://127.0.0.1:7890"        # 显式注入（默认值已通用化）
+    monkeypatch.setattr(CONFIG.resources, "proxy", _proxy)
+    # 资源条目（custom_services）是 SoT：同名 env 的结构化字段值优先于扁平
+    # 锚字段（session_env 字典合并后者覆盖前者）——只改扁平字段会被条目里
+    # 的空值盖成 LOADN_PROXY=""。按管理面保存后的形态两处同步。
+    for _s in CONFIG.resources.custom_services or []:
+        if isinstance(_s, dict) and _s.get("name") == "proxy":
+            for _c in _s.get("config") or []:
+                if isinstance(_c, dict) and _c.get("env") == "LOADN_PROXY":
+                    monkeypatch.setitem(_c, "value", _proxy)
     sid = await _mk_session(client)
     p = ws_root / sid / ".claude" / "settings.json"
     env = json.loads(p.read_text())["env"]

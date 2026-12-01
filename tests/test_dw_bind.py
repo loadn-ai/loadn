@@ -115,6 +115,13 @@ async def test_org_upsert_bindings_write_def(tmp_path: Path, monkeypatch):
         raise AssertionError("未知名应被拒")
     except ValueError as e:
         assert "技能不存在" in str(e)
+    # 自建技能到隔离的 LOADN_HOME（skills_dirs 动态读 $LOADN_HOME/skills）——
+    # 不依赖宿主技能库里恰好有某个真名（CI 干净环境「技能不存在: web-hands-on」）
+    _sk = tmp_path / "home" / "skills" / "web-hands-on"
+    _sk.mkdir(parents=True)
+    (_sk / "SKILL.md").write_text(
+        "---\nname: web-hands-on\ndescription: 探针技能\n---\n正文",
+        encoding="utf-8")
     # 正常建员带绑定
     emp = org_mod.upsert_employee(c, {
         "name": "测试员", "title": "专员", "duty": "专管绑定",

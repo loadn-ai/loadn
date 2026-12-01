@@ -155,7 +155,7 @@ async def _sid(client):
     return r.json()["session"]["id"]
 
 
-async def test_account_roundtrip_e2e(server_url, _sid, monkeypatch):
+async def test_account_roundtrip_e2e(server_url, _sid, monkeypatch, request):
     """成功判据固化（真子进程真 API，vault 落在测试隔离根）：
     ① 无码写入被 enforce 拦 → ② 审批创建+批准取码 → ③ --confirm 写入
     → ④ --field 读回一致。
@@ -165,6 +165,11 @@ async def test_account_roundtrip_e2e(server_url, _sid, monkeypatch):
     monkeypatch.setenv("LOADN_SESSION_ID", _sid)
     env = {**os.environ}
     plat = "e2e-a3w"
+    # 写入落在 session 共享的测试数据根（由运行中的测试服务端执行，换子进程
+    # 数据根也躲不开）——用例结束即删，否则污染后续读全局保险库的用例
+    # （CI 实证：test_vault 的 rows[0] 变成 e2e-a3w、test_w0 概览断言红）
+    from loadn_webui.security import vault as vault_mod
+    request.addfinalizer(lambda: vault_mod.delete(plat))
 
     # ① 无码被拦（子进程 config 无测试 yaml → approval_enforce 默认 enforce）
     p = subprocess.run(

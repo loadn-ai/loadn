@@ -375,7 +375,11 @@ def test_admin_approvals_and_vault_readonly(w0):
     assert r.status_code == 200
     d = r.json()
     assert "platforms" in d and "verify" in d
-    assert "password" not in str(d.get("platforms"))
+    # 概览只带 has_password/has_recovery 标记，不得出现明文字段键——按「键」
+    # 判而非子串（标记键名本身含 password；共享保险库有其它用例的条目时
+    # 子串判必败——CI 实证）
+    assert all("password" not in p and "recovery" not in p
+               for p in d.get("platforms") or [])
 
 
 def test_admin_approvals_filter_and_sweep(w0):

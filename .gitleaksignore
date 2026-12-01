@@ -11,3 +11,4 @@ a39531d022241cdb85430318cc5e236bbabbab95:tests/test_auth_cli.py:generic-api-key:
 dca1255ed146a6a3a271e0cddd372d8343040351:tests/test_memory.py:generic-api-key:63
 e131c11d025415535ec9771db55b3da7d8491108:tests/test_resources.py:generic-api-key:72
 e93902bc9d27ec3207aab6e545a93fdc7247a50a:tests/test_resources.py:generic-api-key:71
+e50009737a761e9567828fadfc6b4c349c5d958d:tests/test_onboard_units.py:generic-api-key:133

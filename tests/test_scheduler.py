@@ -53,7 +53,9 @@ async def test_fire_once(sched, client):
     sid = r.json()["session"]["id"]
     from loadn_webui.util import iso
     jid = _make_job(sid, iso())          # 已到期
-    assert await sched.tick() == 1
+    # 共享测试库里可能残留其它用例的到期 job——本例只保证「自己的 job 被触发
+    # 一次」（下方 fires==1），不假设 tick 全局恰好触发 1 个（CI 实证 5==1）
+    assert await sched.tick() >= 1
     rows = await _wait_jobs_done(sched, sid, n_turns=2)   # 首条消息 + 调度投递
     # 投递的 user 消息带【定时唤醒】包装与确认纪律提示（GC-2 对账式：
     # 首行带 N/max 计数，目标对账块先于唤醒词——格式断言见 test_goal_contract）

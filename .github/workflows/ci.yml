@@ -193,16 +193,24 @@ jobs:
           done || true
 
   audit:
-    # 供应链：依赖漏洞周扫（pip-audit 对 extras 全量解析）
-    if: github.event_name == 'schedule'
+    # 供应链：依赖漏洞周扫（extras 全量解析后的实际安装版本）
+    # 也接受手动触发——发版前验证「全绿」要能覆盖到本 job
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pip-audit && pip-audit -e ".[webui,dev]" --strict
+      # pip-audit ≥2.9 移除了 `-e`（CI 每次装最新版 → `unrecognized
+      # arguments: -e`，本 job 自那时起必红，与有无漏洞无关）；其本地项目
+      # 模式又只审 project.dependencies（丢了 extras）。改为：装 extras →
+      # 冻结实际解析版本 → 逐包审计。先冻结再装 pip-audit：审计范围不含
+      # 审计工具自身的依赖（virtualenv/filelock 等）。
+      - run: pip install -e ".[webui,dev]"
+      - run: pip freeze --exclude-editable > installed.txt
+      - run: pip install pip-audit && pip-audit -r installed.txt --no-deps --strict
   perf:
     # C-perf（tests/test_perf_gate.py）：性能回归门——周跑，宽预算
     # （基线×4-8 余量）只挡数量级劣化，CI 波动不误报

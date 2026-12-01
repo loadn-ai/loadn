@@ -20,9 +20,11 @@ def test_put_get_mask_delete():
     assert "••••" in v["password"]
     assert vault.view("google", reveal=True)["password"] == "s3cret"
 
-    # 列表概览不泄密
+    # 列表概览不泄密（按名取行——保险库是 session 共享的测试数据根，
+    # 其它用例可能留有条目，不假设 rows[0] 就是本例写入的）
     rows = vault.list_platforms()
-    assert rows[0]["platform"] == "google" and rows[0]["has_password"] is True
+    row = next(r for r in rows if r["platform"] == "google")
+    assert row["has_password"] is True
     assert "s3cret" not in json.dumps(rows)
 
     # 单字段（登录脚本取用）
