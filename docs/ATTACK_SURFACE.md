@@ -76,14 +76,11 @@ hook 审计丢失（新增侧车文件+宿主 turn 终回收入账）；两处 `
 `pytest -q --cov=loadn --cov=loadn_webui --cov-report=term --cov-fail-under=83`、
 webui job `--cov=loadn_webui --cov-fail-under=81`（test job
 `pytest -q --timeout=300` 矩阵 3.10/3.11/3.12，LOADN_PROVIDER=fake），
-实测覆盖率见 CI 运行记录。开发机全量基线：11 failed（2026-11-23：1867
-passed；2026-11-29 复测：1868 passed，失败集合相同）——6 例提示词断言
-欠账，单独跑也红（test_context_sections ×4 / test_fingerprint /
-test_permissions_context）+ 2 例上游既有
-（test_attachments::test_settings_env_injection、
-test_m6d_units::test_grep_include_matches_subdir）+ 3 例时序类
-（test_scheduler::test_fire_once、test_vault::test_put_get_mask_delete、
-test_w0_security::test_admin_approvals_and_vault_readonly，单独跑绿）。
+实测覆盖率见 CI 运行记录。测试健康（2026-12-01 核对）：main 的 push CI
+9/9 job 绿（lint / test×3 / coverage / webui / secrets / ui / models-catalog）。
+此前记录的「开发机全量 11 例基线失败」已定谳为两类误记：6 例是在 loadn
+会话里跑全量受 `LOADN_STEALTH=cc` 污染的假红（CI 上从不红），5 例是真实的
+测试隔离缺陷（CI 上同样红，v0.7.84 修复，详见 KNOWN-ISSUES）。
 
 ## 四、known-gap 清单（终版，按优先级）
 

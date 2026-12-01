@@ -85,6 +85,20 @@ git push origin main && git push origin v0.7.83
 注意：tag 推送**不经过 ci.yml**（CI 只在 main push/PR/定时跑），发版前自行确认
 main 上 CI 为绿。
 
+**发版前的 CI 核对**（2026-12-01 v0.7.84 发版实战沉淀）：
+
+- push 触发只跑 lint / test×3 / coverage / webui / secrets / ui / models-catalog；
+  audit、mutation、perf 仅定时或 `workflow_dispatch`——发版前在 Actions 页对
+  ci.yml 点 **Run workflow** 一次，即可把全部门跑一遍。
+- 某 job 红了又拿不到日志（日志下载需仓库 admin 权限，匿名 403）时，读该
+  job 的 annotations——ci.yml 各 pytest job 的「失败清单上抛」步骤把统计行与
+  FAILED 行写在这里，匿名 API 可读：
+  `GET https://api.github.com/repos/loadn-ai/loadn/check-runs/<job_id>/annotations`
+  （job_id 取自 `GET .../actions/runs/<run_id>/jobs`）。
+- **不要在 loadn 会话里直接跑全量 pytest 来判断 CI**：平台注入的环境变量
+  （如 `LOADN_STEALTH=cc`）会污染用例，产出 CI 上并不存在的假红。本地复现
+  CI 用清空环境：`env -i PATH="$PATH" HOME=/tmp/x LOADN_PROVIDER=fake pytest …`。
+
 前提（一次性）：pypi.org → 项目 `loadn` → Settings → Publishing →
 Add publisher：owner=`loadn-ai`, repository=`loadn`,
 workflow=`release.yml`（若此前只登记了 publish.yml 需补这一条）。

@@ -12,6 +12,13 @@
 > `webui` job 单包 `--cov=loadn_webui --cov-fail-under=81`；`mutation` job
 > 子集已扩至 8 文件（见 §七·CI 回归门）。本文 §一/§六 的基线、收口数字
 > 均为 2026-09 时点存档，未重测不改。
+>
+> **2026-12-01 复核**：测试数不变（1884）。main 的 push CI 自 2026-10-30 起
+> 持续全红，根因不是代码回归，而是 5 例测试隔离缺陷加三个 job 的命令/路径
+> 过期（详见 CHANGELOG [0.7.84]）；v0.7.84 修复后 push CI 9/9 绿。注意：在
+> loadn 会话里直接跑全量会被 `LOADN_STEALTH=cc` 等平台变量污染出假红——本地
+> 判读须用清空环境（`env -i PATH=… HOME=/tmp/x LOADN_PROVIDER=fake pytest …`），
+> CI 以 job annotations 为准（做法见 docs/RELEASE.md「发版前的 CI 核对」）。
 
 ## 一、覆盖率缺口清单（实测 2026-09-25，升序）
 

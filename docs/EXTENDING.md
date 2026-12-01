@@ -175,7 +175,7 @@ PreToolUse `{tool, input}`，PostToolUse 另带 `output`；**exit 2 = 阻断**
 `policy_check_hook`，兼容 claude CLI 的 `tool_name/tool_input` 字段名；
 L0 红线/AST 出口域），由平台写进会话 settings，可叠加自己的。
 
-**规划轮只读门**（未发版（main））：规划轮内平台落工作区标记
+**规划轮只读门**（v0.7.84）：规划轮内平台落工作区标记
 `.loadn/plan-round.json`，`policy-check --hook` 对 Bash 过
 `loadn/bash_policy.py` `readonly_verdict` 白名单门（重定向/命令替换/
 跑脚本一律拒），Write/Edit/MultiEdit/NotebookEdit/Task 一律拒；引擎侧

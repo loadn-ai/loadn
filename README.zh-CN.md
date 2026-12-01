@@ -48,17 +48,15 @@ Anthropic 形态或 OpenAI 兼容端点，不依赖任何外部服务。
 | `desktop/` | 桌面发行版：Tauri 壳 + Debian rootfs，整个执行域运行在 macOS / Windows 内的 Linux 虚拟机中 | `desktop/image/` 构建流水线 |
 | `ui/` | 管理中心 React 前端（安全 / 资源 / 组织面板） | `cd ui && npm run build` |
 
-**状态。** v0.7.x（beta），持续维护中；最新发版 v0.7.83（已在 PyPI）。本
+**状态。** v0.7.x（beta），持续维护中；最新发版 v0.7.84（已在 PyPI）。本
 README 跟随 `main`——[Unreleased](CHANGELOG.md#unreleased) 下的条目尚未
 进入 PyPI wheel。CLI argv 契约、`stream-json` 方言与配置键遵循语义化版本；
 破坏性变更随每次 minor 发布在 [CHANGELOG.md](CHANGELOG.md) 中预告。
 
 ## 规划模式——只读规划，人来裁决
 
-> 规划模式随 v0.7.83 PyPI wheel 发布，为可选开启。下文两项行为——新会话
-> 默认「自动」、规划轮只读由*平台强制*——连同「打回修改」，目前仅在
-> `main` 上、列于 [Unreleased](CHANGELOG.md#unreleased)，尚未进入任何
-> PyPI wheel。
+> v0.7.84 起：新会话默认「自动」档、规划轮只读由*平台强制*、计划卡可
+> 「打回修改」。v0.7.83 及之前规划模式为可选开启，只读靠提示词自律。
 
 ![规划模式：agent 完成只读探索后给出结构化计划卡——目标/步骤/涉及文件/风险/待确认问题——等待批准或放弃](docs/assets/plan-mode.png)
 
@@ -166,9 +164,9 @@ agent **只读**探索工作区（不写、不改、不删——由平台强制�
 - **调度卫生** —— 机器 slug 标签不会出现在面向用户的流里（回退为任务
   标题）；已完成的任务 7 天后回收；`loadn-web schedule add
   --replace-same-label` 会替换带同一标签的活跃任务（已暂停的不动）。
-- **审批** *（未发版——仅在 `main`，尚未进入 v0.7.83 PyPI wheel）* ——
-  在 Web 上批准后，一次性确认码由平台替你注入会话（插进正在运行的 turn，
-  或排队作为下一个 turn）；打开或回到会话时会补拉待处理审批。
+- **审批**（v0.7.84 起）—— 在 Web 上批准后，一次性确认码由平台替你注入
+  会话（插进正在运行的 turn，或排队作为下一个 turn）；打开或回到会话时
+  会补拉待处理审批。
 - **上传** —— 附件最大 2 GB；客户端预检大小，超限文件在发出任何字节之前
   就失败。
 

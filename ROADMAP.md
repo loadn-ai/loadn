@@ -25,8 +25,10 @@
   hooks 文案 GC-4 对齐（v0.7.82）
 - [x] 「开工」最小动作批：Web 批准即注码+进会话补拉审批、新会话默认自动
   规划档、判定器修正、规划轮只读强制、计划卡打回修改、宪法规划纪律
-  （main 领先 v0.7.83 的九个提交，已推双远程，**未发版**）
-- [ ] v0.7.84 发版；上线后复测「批准→执行」延迟基线（p50=64s）
+  （v0.7.84，2026-12-01）
+- [x] v0.7.84 发版（CI 转绿后发：修 5 例测试隔离缺陷 + gitleaks 白名单 +
+  audit job 命令修正）
+- [ ] 上线后复测「批准→执行」延迟基线（p50=64s）
 - [ ] 合并批准（同动作重复发起的收敛）——安全语义待拍板
 - [ ] MCP 写类工具规划轮禁用（需工具只读属性标注）
 - [ ] 计划质量门 / 计划文件化 / 模型自主规划工具化
@@ -37,8 +39,10 @@
   3600s + 取消回收）——方案待拍板
 
 > 走不通、不重走的路线：保险库写入死锁——上游 8b5fe16（v0.7.74）已修，
-> 重做属浪费；把「修基线 6 例提示词断言失败」算进止血批范围——那是上游
-> 提示词批的欠账，清零另列于「质量长尾」。
+> 重做属浪费；在 loadn 会话里直接跑全量 pytest 判读「基线失败」——平台
+> 注入的 `LOADN_STEALTH=cc` 等环境变量会让伪装模式生效，产出 CI 上并不
+> 存在的假红（所谓「6 例提示词断言欠账」即此误诊）；CI 的真实失败看
+> job annotations（做法见 docs/RELEASE.md「发版前的 CI 核对」）。
 
 ## 发布与分发
 
@@ -55,19 +59,14 @@
       方法见 TEST-PLAN §七）
 - [ ] 子进程覆盖盲区（COVERAGE_PROCESS_START）：83→85%+
 - [ ] 性能基准门：启动/turn 延迟/内存的回归防线
-- [ ] 时序类 flake 根治：test_scheduler::test_fire_once、
-      test_vault::test_put_get_mask_delete、
-      test_w0_security::test_admin_approvals_and_vault_readonly（单独跑绿、
-      全量才红；服务端扫描与测试 tick 的 claim 窗口竞态已用
-      LOADN_TEST_NO_SCHEDULER 关掉服务端循环，窗口仍窄存）
-- [ ] 测试基线失败清零：开发机全量 11 failed（2026-11-23：1867 passed；
-      2026-11-29 复测：1868 passed，失败集合相同）——6 例提示词断言欠账，
-      单独跑也红（上游提示词批改后断言未同步：test_context_sections ×4 /
-      test_fingerprint / test_permissions_context）
-      + 2 例上游既有（test_attachments::test_settings_env_injection、
-      test_m6d_units::test_grep_include_matches_subdir）+ 3 例时序类——
-      conftest 统一 monkeypatch LOADN_HOME/ANTHROPIC_* 到 tmp，消除
-      "基线失败"话术
+- [x] 「全量才红、单跑绿」的 3 例根治（v0.7.84）：并非时序 flake——
+      test_a3_cli_wiring 的 roundtrip e2e 往 session 共享数据根写入，下游
+      test_scheduler / test_vault / test_w0_security 读到脏数据；已改为用例
+      自清理 + 只断言自己创建的数据（详见 KNOWN-ISSUES「CI 长期全红」）
+- [x] 测试基线清零（v0.7.84）：CI 上真实失败的 5 例全部修复，push CI 9/9 绿；
+      另修 Grep 工具 rg 后端带目录前缀的 glob 落空（装有 rg 的开发机才红）
+- [ ] Python 3.10 下 Pillow / soupsieve 无修复版本（上游修复版要求 ≥ 3.11）
+      ——`requires-python` 是否提到 3.11 待拍板（见 KNOWN-ISSUES）
 - [ ] config.yaml.example 模板补 `plan:` 段（docs/CONFIG.md 已有说明；模板
       路径被宿主策略钩子按敏感配置拦写，待人工补）
 

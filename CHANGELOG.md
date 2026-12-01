@@ -5,6 +5,42 @@
 
 ## [Unreleased]
 
+## [0.7.84] - 2026-12-01
+
+- **修复：CI 转绿**（main 自 10-30 起每一次 push 都红——不是代码回归，是
+  5 例测试隔离缺陷加三个 job 的命令/路径过期；排查方法见 docs/RELEASE.md
+  「发版前的 CI 核对」）：
+  - `test_a3_cli_wiring` 的 roundtrip e2e 经运行中的测试服务端往 **session
+    共享**的保险库写入 `e2e-a3w`，而 `tests/security/` 按名称排在顶层用例
+    之前收集——下游 `test_vault`（`rows[0]`）、`test_w0_security`（「不含
+    password 子串」撞上 `has_password` 标记键）、`test_scheduler`
+    （`tick()==1` 撞上残留的到期 job）全量必红、单跑必绿，此前被记成
+    「时序类 flake」。修：e2e 用例结束即删自己写入的条目；三个用例改为
+    只断言自己创建的那条。
+  - `test_dw_bind` 硬编码宿主技能库里的 `web-hands-on`（干净环境没有）→
+    在隔离的 `LOADN_HOME` 下自建技能。
+  - `test_attachments::test_settings_env_injection` 只改扁平字段
+    `resources.proxy`，而资源条目（custom_services）才是 SoT，同名 env 的
+    空值把它盖成 `LOADN_PROXY=""`→ 两处同步。
+  - secrets job：gitleaks 命中测试里的假 key（v0.7.34 引入、未入白名单）→
+    `.gitleaksignore` 补指纹。
+  - audit job：`pip-audit -e` 已被 pip-audit ≥2.9 移除，job 自那时起必红，
+    与有无漏洞无关 → 改为装 extras → 冻结 → 逐包审计，并接受手动触发。
+  - mutation job：`canary.py` / `net_policy.py` 早已迁入
+    `loadn_webui/security/`，CI 仍传旧路径 → 脚本报「无结果」→ 下限门必红
+    → 改路径（杀伤率本身不降门禁）。
+  - 纠正误诊：本地所谓「6 例提示词断言欠账」是 loadn 会话环境里的
+    `LOADN_STEALTH=cc` 让伪装模式生效所致（去掉后全绿），CI 上从不红。
+- **修复：Grep 工具 rg 后端带目录前缀的 glob 落空**——`_via_rg` 启动 rg 时
+  未指定工作目录，而 rg 的 `-g` glob 相对其进程 cwd 匹配：搜索根 ≠ 引擎
+  进程 cwd 时，`glob: "sub/*"` 这类带目录的过滤全部「无命中」（rg 13 实证；
+  无 rg 的环境走纯 Python 兜底不受影响，故 CI 长期不现，只有装有 rg 的
+  开发机会红 `test_grep_include_matches_subdir`）。修：以搜索根为 rg 工作目录
+  （单文件不切）；相对 `path` 改以工具上下文 cwd 为基准，不再依赖引擎进程 cwd。
+- **已知未决（待拍板）**：Python 3.10 下 `Pillow` 停在 12.3.0（42 个已知
+  漏洞）、`soupsieve` 停在 2.10（3 个）——上游修复版均要求 Python ≥ 3.11；
+  CI（3.12）解析到 13.0.0 / 4.1.3，审计 0 漏洞。是否把 `requires-python`
+  提到 3.11 待定。
 - **修复：审批「批准即注码」+ 进会话补拉审批**（综合复盘实证：后端 SSE
   推送 ≤1s 无延迟，病在两端——①批准后一次性确认码只显示在浏览器卡片，
   要用户手工抄码打字发给 agent，批准→执行 p50=64s/p90=209s，agent 等不到

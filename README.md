@@ -46,7 +46,7 @@ Anthropic-form or OpenAI-compatible endpoint, zero external services.
 | `desktop/` | Desktop distribution: Tauri shell with a Debian rootfs; the whole execution domain runs inside a Linux VM on macOS and Windows | `desktop/image/` build pipeline |
 | `ui/` | React frontend for the administration center (security, resource, and organization panels) | `cd ui && npm run build` |
 
-**Status.** v0.7.x (beta), actively maintained; latest release v0.7.83 (on
+**Status.** v0.7.x (beta), actively maintained; latest release v0.7.84 (on
 PyPI). This README tracks `main` — anything listed under
 [Unreleased](CHANGELOG.md#unreleased) is not in the PyPI wheel yet. The CLI
 argv contract, the `stream-json` dialect, and configuration keys follow
@@ -55,11 +55,9 @@ Semantic Versioning; breaking changes are announced in
 
 ## Plan Mode — read-only planning, human adjudication
 
-> Ships in the v0.7.83 PyPI wheel as opt-in Plan Mode. The two behaviours
-> described below — new sessions defaulting to "auto", and the read-only plan
-> turn being *enforced by the platform* — plus "send back with notes" are on
-> `main` and are listed under
-> [Unreleased](CHANGELOG.md#unreleased) — not in any PyPI wheel yet.
+> Since v0.7.84: new sessions default to "auto", the read-only plan turn is
+> *enforced by the platform*, and a plan can be sent back with notes. In
+> v0.7.83 and earlier Plan Mode was opt-in and read-only relied on the prompt.
 
 ![Plan Mode: the agent finished a read-only exploration and presents a structured plan card — goal, steps, files, risks, open questions — awaiting approve / abort](docs/assets/plan-mode.png)
 
@@ -189,10 +187,10 @@ compaction.
   stream (they fall back to the task title), done jobs are garbage-collected
   after 7 days, and `loadn-web schedule add --replace-same-label` replaces
   active jobs carrying the same label (paused jobs are left alone).
-- **Approvals** *(unreleased — on `main`, not in the v0.7.83 PyPI wheel yet)*
-  — approving on the Web injects the one-time confirm code into the session
-  for you (steered into a running turn, or queued as the next one); opening
-  or returning to a session re-pulls pending approvals.
+- **Approvals** (since v0.7.84) — approving on the Web injects the one-time
+  confirm code into the session for you (steered into a running turn, or
+  queued as the next one); opening or returning to a session re-pulls
+  pending approvals.
 - **Uploads** — attachments up to 2 GB, with a client-side size precheck so
   oversized files fail before any bytes are sent.
 
