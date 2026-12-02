@@ -67,12 +67,12 @@ async def kill_process_group(proc: asyncio.subprocess.Process,
     try:
         await asyncio.wait_for(proc.wait(), timeout=grace_s)
         return True
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
     _sig_group(pgid, signal.SIGKILL)
     try:
         await asyncio.wait_for(proc.wait(), timeout=grace_s)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
     return True
 
@@ -348,12 +348,12 @@ class ProcessSupervisor:
                 try:
                     await asyncio.wait_for(
                         proc.wait(), timeout=max(0.0, deadline - time.monotonic()))
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     _sig_group(info.pgid, signal.SIGKILL)
                     try:
                         await asyncio.wait_for(proc.wait(),
                                                timeout=BASH_KILL_GRACE_S)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         pass
                 info.status = "killed"       # 显式收割，覆盖 reader 可能的落态
         if self._readers:

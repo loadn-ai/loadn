@@ -145,8 +145,8 @@ async def test_first_token_timeout_not_applied_midstream(sleeps):
     # 限时整卡 0.5s：若限时误杀中段会提前抛 TimeoutError 且 fn 重开；
     # 正常行为=首片到达后卡在中段静默（无限时），由外层砍出
     task = asyncio.ensure_future(collect())
-    # 3.10：wait_for 抛 asyncio.TimeoutError（与内建 TimeoutError 不同类）
-    with pytest.raises((asyncio.TimeoutError, TimeoutError)):
+    # wait_for 超时抛 TimeoutError（3.11+ 起与 asyncio.TimeoutError 同一类）
+    with pytest.raises(TimeoutError):
         await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
     task.cancel()
     try:

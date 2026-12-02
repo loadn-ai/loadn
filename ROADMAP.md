@@ -28,6 +28,8 @@
   （v0.7.84，2026-12-01）
 - [x] v0.7.84 发版（CI 转绿后发：修 5 例测试隔离缺陷 + gitleaks 白名单 +
   audit job 命令修正）
+- [x] Python 3.10 退役 + 生产 venv 迁 3.12（v0.7.85，2026-12-02：`requires-python`
+  ≥3.11、release build 选解释器+wheelhouse 分键、文件编辑器宽度修复）
 - [ ] 上线后复测「批准→执行」延迟基线（p50=64s）
 - [ ] 合并批准（同动作重复发起的收敛）——安全语义待拍板
 - [ ] MCP 写类工具规划轮禁用（需工具只读属性标注）
@@ -65,8 +67,9 @@
       自清理 + 只断言自己创建的数据（详见 KNOWN-ISSUES「CI 长期全红」）
 - [x] 测试基线清零（v0.7.84）：CI 上真实失败的 5 例全部修复，push CI 9/9 绿；
       另修 Grep 工具 rg 后端带目录前缀的 glob 落空（装有 rg 的开发机才红）
-- [ ] Python 3.10 下 Pillow / soupsieve 无修复版本（上游修复版要求 ≥ 3.11）
-      ——`requires-python` 是否提到 3.11 待拍板（见 KNOWN-ISSUES）
+- [x] Python 3.10 下 Pillow / soupsieve 无修复版本（上游修复版要求 ≥ 3.11）
+      ——v0.7.85：`requires-python` 提到 3.11、3.10 退役；生产 venv 迁 3.12
+      （ops 选 ≥3.11 解释器建 venv，wheelhouse 按解释器版本分键）
 - [ ] config.yaml.example 模板补 `plan:` 段（docs/CONFIG.md 已有说明；模板
       路径被宿主策略钩子按敏感配置拦写，待人工补）
 

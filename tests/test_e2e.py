@@ -471,7 +471,7 @@ async def test_prune_events_terminal_aware(client):
     with db_mod.conn() as c:
         n0 = count(c)
         assert n0 > 0
-        old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=9)).isoformat()
+        old = (dt.datetime.now(dt.UTC) - dt.timedelta(days=9)).isoformat()
         assert db_mod.prune_events(c, sid, 7) == 0            # 未超期不删
         c.execute("UPDATE turns SET started_at=? WHERE id=?", (old, tid))
         assert db_mod.prune_events(c, sid, 7) == n0           # 终态超期 → 删光

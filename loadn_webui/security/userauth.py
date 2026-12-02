@@ -20,6 +20,7 @@ import hmac
 import secrets
 import sqlite3
 import time
+from datetime import UTC
 
 from ..config import PATHS
 from ..util import get_logger, iso
@@ -42,8 +43,8 @@ def current_user():
 
 def _iso_ts(ts: float) -> str:
     """epoch → iso() 同口径 UTC（util.iso() 无参版——这里要带时刻）。"""
-    from datetime import datetime, timezone
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat(
+    from datetime import datetime
+    return datetime.fromtimestamp(ts, UTC).isoformat(
         timespec="seconds")
 
 

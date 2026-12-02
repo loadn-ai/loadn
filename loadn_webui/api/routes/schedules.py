@@ -9,6 +9,8 @@ from ...util import iso
 
 router = APIRouter(prefix="/api")
 
+from datetime import UTC
+
 from ._common import _job_fields
 
 
@@ -73,7 +75,7 @@ def patch_schedule(jid: int, body: dict):
     """改 label/prompt/max_fires/status/触发时刻（cron|at|in|every_s）与
     new_session 的 title/profile/engine。触发字段改动会重算 due_at（cron
     真源）；done 是终态不复活——要重跑就删了重建。"""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from ...cron import next_run_iso, parse_cron
     from ...scheduler import parse_when
@@ -121,7 +123,7 @@ def patch_schedule(jid: int, body: dict):
                         raise HTTPException(400, f"未知引擎：{eng}")
                 updates["engine"] = eng or None
         # 触发改期矩阵：给 cron → 清 every；给 at/in → 清 cron；单 every_s 只换间隔
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         touch_trigger = ("cron" in body) or ("at" in body) or ("in" in body)
         if touch_trigger and job["status"] == "done":
             raise HTTPException(400, "job 已完成（done），改触发需删除后重建")

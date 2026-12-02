@@ -19,7 +19,7 @@ import json
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..config import PATHS
 from ..util import get_logger
@@ -141,7 +141,7 @@ def _ensure(c: sqlite3.Connection) -> None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def create(sid: str, action_type: str, params: dict, note: str = "",

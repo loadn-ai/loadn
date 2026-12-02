@@ -10,7 +10,7 @@ scheduled_jobs 的 cron 串是触发的唯一真源；due_at 是算出的下次�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 # 逐级跳进的搜索上界：4 年覆盖闰年周期（2/29 最多隔 3 年）
 _MAX_SCAN_DAYS = 1461
@@ -146,7 +146,7 @@ def _day_ok(cand: datetime, c: Cron, dom_any: bool, dow_any: bool) -> bool:
 
 def next_run_iso(cron: Cron | str, after: datetime | None = None) -> str:
     """下次触发的 UTC iso（与 scheduler.parse_when / util.iso 同口径）。"""
-    return next_run(cron, after).astimezone(timezone.utc).isoformat(timespec="seconds")
+    return next_run(cron, after).astimezone(UTC).isoformat(timespec="seconds")
 
 
 def describe(expr: str) -> str:

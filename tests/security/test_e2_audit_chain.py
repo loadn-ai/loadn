@@ -14,6 +14,7 @@ pytestmark = [pytest.mark.coverage("sec.e2")]
 
 import sqlite3
 import stat
+from datetime import UTC
 
 import pytest
 
@@ -22,8 +23,8 @@ from loadn_webui.security import audit as audit_mod
 
 def _t() -> str:
     """当前月分表名（测试写库的真实表）。"""
-    from datetime import datetime, timezone
-    return "audit_events_" + datetime.now(timezone.utc).strftime("%Y%m")
+    from datetime import datetime
+    return "audit_events_" + datetime.now(UTC).strftime("%Y%m")
 
 
 @pytest.fixture()

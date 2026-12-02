@@ -28,6 +28,7 @@ import json
 import os
 import shutil
 import sqlite3
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -57,8 +58,8 @@ def cold_session_ids(c: sqlite3.Connection, *, now: str | None = None,
                      cold_days: int = COLD_DAYS) -> list[str]:
     """冷会话：超期无活动 且 无活跃 turn 且 无 active 定时任务（有唤醒
     任务的会话随时复活，不冷）。updated_at 与 iso() 同口径字符串比较。"""
-    from datetime import datetime, timedelta, timezone
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=cold_days)).isoformat(
+    from datetime import datetime, timedelta
+    cutoff = (datetime.now(UTC) - timedelta(days=cold_days)).isoformat(
         timespec="seconds") if now is None else now
     rows = c.execute(
         "SELECT s.id FROM sessions s WHERE s.updated_at < ?"

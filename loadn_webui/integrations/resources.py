@@ -1059,7 +1059,7 @@ async def _fetch_via_cdp(url: str, *, wait: float, html_out: Path) -> str:
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=wait + 90.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         raise RuntimeError(f"CDP 渲染超时（>{wait + 90:.0f}s）")
     import json as json_mod

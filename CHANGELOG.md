@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+## [0.7.85] - 2026-12-02
+
+- **Breaking：Python 3.10 退役**——`requires-python` 提到 `>=3.11`，CI 矩阵改
+  3.11/3.12，README/CONTRIBUTING/ATTACK_SURFACE 对齐。动因：3.10 用户装到的
+  Pillow / soupsieve 有已知漏洞且升不上去（上游修复版均要求 ≥3.11，见
+  KNOWN-ISSUES）。PyPI 上 3.10 用户将停在 0.7.84（pip 自动解析旧版）。
+  顺带清掉 3.10 兼容残留 122 处（ruff `target-version` 改 py311 后的
+  UP041 `asyncio.TimeoutError`→`TimeoutError`、UP017 `timezone.utc`→`UTC`，
+  3.11+ 都是同义别名，零行为变化）；`asyncio.wait_for` 首响超时处保留
+  `asyncio.wait`+手动清理的写法（对两代语义都安全，注释改为如实说明）。
+- **变更：`release build` 选 ≥3.11 的基础解释器建 venv**（ops.py）——此前硬编码
+  `/usr/bin/python3`，而生产机是 Ubuntu 22.04（3.10），包一提版本就装不上：
+  - 解释器按序取 `$LOADN_BUILD_PYTHON` → `/usr/bin/python3` →
+    `/usr/local/bin/python3.12|3.11` → `/opt/py312|py311/bin/python3.1x` 中首个
+    版本达标的；找不到 exit 2 并打印指引。解释器树必须在沙箱可见路径
+    （`/usr`、`/opt`）——uv 家目录树沙箱不挂载，引擎子进程会 exit 126。
+  - wheelhouse 按 `lock 哈希-py312` 分键，预热也用同一个目标解释器
+    `pip download`（轮子带 cpXY 标签不跨版本）；无后缀旧目录是 3.10 时代产物。
+  - RELEASE.json 记录 `python`/`python_version`（`loadn-ops versions` 新列
+    可见），`repair-venv` 复用；无此键的老 release（≤v0.7.84）仍走 3.10 旧路径，
+    回滚与 L4 自救不受影响。
+  - 生产 venv 随本版迁到 3.12.14（`/opt/py312`）；本地开发 venv 同步重建。
 - **修复：文件编辑器宽度**——`.fe-root` 在 `align-items: center` 的 `.fp-body`
   下缺少横向拉伸，缩成工具栏内容那么窄（1440 视口下仅 140px）；补
   `align-self: stretch`，与预览态 `.fp-pre` 同宽（1408px）。

@@ -95,9 +95,10 @@ async def _first_or_timeout(anext_coro: Coroutine[Any, Any, Chunk],
                            timeout: float) -> Chunk:
     """取首 chunk，超时抛干净的 TimeoutError。
 
-    不用 asyncio.wait_for：3.10 下超时取消 async generator 的 __anext__
-    时，CancelledError（BaseException，非 Exception 子类）会穿透调用方
-    的 except Exception（单测实证）。asyncio.wait + 手动清理保证：
+    不用 asyncio.wait_for：超时取消 async generator 的 __anext__ 时，
+    CancelledError（BaseException，非 Exception 子类）会穿透调用方的
+    except Exception（3.10 单测实证；3.11+ 未复测——wait + 手动清理对两代
+    wait_for 语义都安全）。asyncio.wait + 手动清理保证：
     - 超时 → 我们主动 cancel 任务并吞掉其取消痕迹，抛 TimeoutError；
     - 外部取消（用户 stop）→ asyncio.wait 自身被取消，CancelledError
       正常向外传播（不会被误判成超时）。
@@ -110,9 +111,9 @@ async def _first_or_timeout(anext_coro: Coroutine[Any, Any, Chunk],
             await task
         except (asyncio.CancelledError, Exception):  # 清理痕迹（吞取消/异常，保主异常语义）
             pass
-        # 内建 TimeoutError（OSError 系）而非 asyncio.TimeoutError：3.10 里
-        # 两者是不同类，重试白名单 is_retriable_exc 认的是内建——抛错了类
-        # 会被判不可重试直接上抛（首测实证：断开重试日志打了却没重试）
+        # 内建 TimeoutError：3.11+ 起 asyncio.TimeoutError 只是它的别名（3.10
+        # 时代两者不同类，重试白名单 is_retriable_exc 认的是内建——a4927b3 首测
+        # 实证抛错类会被判不可重试直接上抛）
         raise TimeoutError(f"首响超时（>{timeout:.0f}s，网关挂死兜底）")
     return task.result()
 

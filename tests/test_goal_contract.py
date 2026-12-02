@@ -10,7 +10,7 @@
   GC-4 轮换 anchor：目标白皮书先于一切过程叙事注入
 """
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from loadn_webui import db as db_mod
@@ -36,7 +36,7 @@ def _job_dict(**kw):
     return base
 
 
-_NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 
 
 def _wrap(job: dict) -> str:

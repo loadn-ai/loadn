@@ -10,7 +10,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from loadn_webui import db as db_mod
 from loadn_webui.util import iso
@@ -46,7 +46,7 @@ def _seed(rows: list[tuple[str, int, int | None, str]]) -> None:
 
 async def test_history_aggregation_last_and_fails(client):
     """>>> last=每目标最新一条；fails_24h 只计 24h 窗口内失败。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old = (now - timedelta(hours=30)).isoformat()
     _seed([
         ("sms", 0, None, "timeout", old),          # 窗口外失败：不计 fails_24h

@@ -8,7 +8,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/loadn-ai/loadn/ci.yml?branch=main&label=CI)](https://github.com/loadn-ai/loadn/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/loadn-ai/loadn)](https://github.com/loadn-ai/loadn/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Code Style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Tests](https://img.shields.io/badge/tests-1884%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
 
@@ -46,8 +46,8 @@ Anthropic-form or OpenAI-compatible endpoint, zero external services.
 | `desktop/` | Desktop distribution: Tauri shell with a Debian rootfs; the whole execution domain runs inside a Linux VM on macOS and Windows | `desktop/image/` build pipeline |
 | `ui/` | React frontend for the administration center (security, resource, and organization panels) | `cd ui && npm run build` |
 
-**Status.** v0.7.x (beta), actively maintained; latest release v0.7.84 (on
-PyPI). This README tracks `main` — anything listed under
+**Status.** v0.7.x (beta), actively maintained; latest release v0.7.85 (on
+PyPI; needs Python ≥ 3.11). This README tracks `main` — anything listed under
 [Unreleased](CHANGELOG.md#unreleased) is not in the PyPI wheel yet. The CLI
 argv contract, the `stream-json` dialect, and configuration keys follow
 Semantic Versioning; breaking changes are announced in
@@ -265,7 +265,8 @@ Full planes, data layout, and test system: [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ## Quick start
 
-**1 · Install** (Python ≥ 3.10; on Debian 12+/Ubuntu 23.04+ system Python,
+**1 · Install** (Python ≥ 3.11 — 3.10 support ended in v0.7.85; on Debian 12+/
+Ubuntu 23.04+ system Python,
 install into a venv):
 
 ```bash
@@ -327,7 +328,7 @@ then `(cd ui && npm ci && npm run build)`.
 | `dev` | Test and lint toolchain (pytest, ruff, playwright) |
 | `webui` | `loadn-web` platform dependencies (FastAPI, cryptography, …) |
 
-> TUI note: verified on Python 3.10/3.11. On Python 3.12 under a
+> TUI note: verified on Python 3.11. On Python 3.12 under a
 > pseudo-terminal (pexpect, `script(1)`, some CI runners), textual 8.x may
 > not deliver key events to input fields — the plain REPL
 > (`LOADN_NO_TUI=1`) is unaffected.

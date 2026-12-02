@@ -75,7 +75,7 @@ hook 审计丢失（新增侧车文件+宿主 turn 终回收入账）；两处 `
 + contract 21 + e2e_ui 10 + e2e 1）；CI 门禁 coverage job
 `pytest -q --cov=loadn --cov=loadn_webui --cov-report=term --cov-fail-under=83`、
 webui job `--cov=loadn_webui --cov-fail-under=81`（test job
-`pytest -q --timeout=300` 矩阵 3.10/3.11/3.12，LOADN_PROVIDER=fake），
+`pytest -q --timeout=300` 矩阵 3.11/3.12，LOADN_PROVIDER=fake；3.10 于 v0.7.85 退役），
 实测覆盖率见 CI 运行记录。测试健康（2026-12-01 核对）：main 的 push CI
 9/9 job 绿（lint / test×3 / coverage / webui / secrets / ui / models-catalog）。
 此前记录的「开发机全量 11 例基线失败」已定谳为两类误记：6 例是在 loadn

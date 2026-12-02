@@ -98,7 +98,7 @@ async def test_daemon_run_pumps_events(tmp_path, monkeypatch):
         while True:                       # 读到安静（init/assistant 任务序不保证）
             try:
                 line = await asyncio.wait_for(r.readline(), timeout=2)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
             if not line:
                 break

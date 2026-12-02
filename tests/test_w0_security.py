@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC
 
 import httpx
 import pytest
@@ -387,7 +388,7 @@ def test_admin_approvals_filter_and_sweep(w0):
     GET 只回真正在等的（超 TTL 惰性翻 expired；approved/denied/executed
     历史不再混入——此前 list_pending 无 sid 不过滤 status，计数虚高）；
     POST sweep 幂等收尾。"""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from loadn_webui.security import approve as ap
     fresh = ap.create("s-admf", "mail_send", {"to": "a@b.c"})     # 在等
@@ -395,7 +396,7 @@ def test_admin_approvals_filter_and_sweep(w0):
     done = ap.create("s-admf", "mail_send", {"to": "g@h.i"})      # 已驳回
     ap.decide(done["id"], False, by="t-admin")
     with ap._conn() as c:
-        old_t = (datetime.now(timezone.utc)
+        old_t = (datetime.now(UTC)
                  - timedelta(days=2)).isoformat(timespec="seconds")
         c.execute("UPDATE approvals SET created_at=? WHERE id=?",
                   (old_t, gone["id"]))

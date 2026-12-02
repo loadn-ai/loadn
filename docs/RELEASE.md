@@ -60,8 +60,18 @@ git push origin main && git push origin v0.7.83
   `git stash pop`；仅调试可用 `--skip-smoke` 跳过（它同时跳过冒烟与脏树检查）；
 - 前端在仓库 `ui/` 内 `npm run build`（复用仓库 node_modules，写 `ui/dist` 再拷进
   release）——`ui/dist` 若被 root 占了属主会在此步失败，chown 回运行用户后复跑；
-- wheelhouse 按 `requirements.prod.lock` 哈希缓存，首次预热走 `pip download`
-  （需出网），之后命中即离线；
+- wheelhouse 按 `requirements.prod.lock` 哈希 **+ 解释器版本**（`<hash>-py312`）缓存，
+  首次预热用**同一个目标解释器**走 `pip download`（需出网，轮子带 cpXY 标签不跨版本），
+  之后命中即离线；无后缀的旧目录是 v0.7.84 及更早的 3.10 时代产物，只有 repair-venv
+  老 release 时才用；
+- **基础解释器 ≥ 3.11**（包 `requires-python >=3.11`，v0.7.85 起 3.10 退役）：按序
+  `$LOADN_BUILD_PYTHON` → `/usr/bin/python3` → `/usr/local/bin/python3.12|3.11` →
+  `/opt/py312|py311/bin/python3.12|3.11` 取首个版本达标的，找不到 exit 2 并打印指引。
+  解释器树必须在沙箱可见路径（`/usr`、`/opt`）——uv 家目录树（`~/.local/share/uv`）
+  不行，引擎子进程会 exit 126。**Ubuntu 22.04（系统 python 3.10）须显式指定**：
+  `sudo env LOADN_BUILD_PYTHON=/opt/py312/bin/python3.12 … loadn-ops release build --tag …`；
+  选定结果记进 RELEASE.json 的 `python`/`python_version`（`loadn-ops versions` 可见），
+  `repair-venv` 复用（无此键的老 release 走 3.10 旧路径）；
 - 冒烟在临时 HOME 起实例验 `/api/health`，不碰生产数据根；冒烟失败会删掉刚建
   的 release 目录。
 
@@ -135,7 +145,8 @@ loadn-web release gc --keep 4   # 保留 4 个（保护 current/previous/被进�
 build（代码仓内，零停机）:
   校验 tag 存在 + 脏树门禁 → git archive tag → 版本对齐校验（pyproject/__init__ == tag）
   → 仓库 ui/ npm build 拷入 → wheelhouse 预热（lock 哈希）→ mv 到 releases/<tag>/
-  → 系统 python3 建 venv 离线安装 → RELEASE.json → 冒烟测试（临时 HOME，不碰生产数据根）
+  → 选 ≥3.11 基础解释器建 venv 离线安装（wheelhouse 按 lock 哈希+解释器版本分键）
+  → RELEASE.json → 冒烟测试（临时 HOME，不碰生产数据根）
 
 upgrade（[1/5]…[5/5]）:
   preflight（release 布局完整 + venv 可 import + 数据根 config.yaml/var/loadn.db/
@@ -187,7 +198,7 @@ loadn-web rollback v0.7.82
   可跑新 schema，多余列无害），需 `--yes` 确认，否则 exit 2；缺任一侧视为同版
   直接放行。没有 `--force` 开关。
 - **现状**：`release build` 写的 RELEASE.json 只含 version/git_sha/tag/built_at/
-  lock_hash，不记 schema_rev——该门禁对所有现行 release 等于不生效。回滚跨大版本
+  lock_hash（v0.7.85 起另记 venv 基础解释器 `python`/`python_version`），不记 schema_rev——该门禁对所有现行 release 等于不生效。回滚跨大版本
   前请人工确认目标版本能读当前 DB。
 
 ## 退出码

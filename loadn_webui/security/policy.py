@@ -17,6 +17,7 @@ import fnmatch
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -520,8 +521,7 @@ def _hook_sidelog(tool: str, inp: dict, d: Decision) -> None:
         return                                        # 只留 block/warn 痕
     try:
         from datetime import datetime as _dt
-        from datetime import timezone as _tz
-        entry = {"ts": _dt.now(_tz.utc).isoformat(timespec="seconds"),
+        entry = {"ts": _dt.now(UTC).isoformat(timespec="seconds"),
                  "tool": tool,
                  "subject": json.dumps(inp, ensure_ascii=False, default=str)[:300],
                  "action": d.action, "reason": d.reason}

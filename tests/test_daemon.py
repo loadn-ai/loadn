@@ -74,7 +74,7 @@ class Daemon:
                 return await asyncio.wait_for(
                     r.readline(), timeout=max(0.1, deadline -
                                               asyncio.get_event_loop().time()))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return None
         while True:
             ln = await _next()

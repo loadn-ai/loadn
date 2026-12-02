@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from datetime import UTC
 
 import httpx
 import pytest
@@ -58,8 +59,8 @@ def test_cold_gates():
     for sid in sids.values():
         _mk_session(sid, "2000-01-01T00:00:00+00:00")
     sids["warm"] = f"{base}-warm"
-    from datetime import datetime, timedelta, timezone
-    yesterday = (datetime.now(timezone.utc)
+    from datetime import datetime, timedelta
+    yesterday = (datetime.now(UTC)
                  - timedelta(days=1)).isoformat(timespec="seconds")
     _mk_session(sids["warm"], yesterday)   # 活跃（未到冷判定天数）
     with db_mod.conn() as c:
@@ -98,9 +99,9 @@ def test_cold_gates():
 
     # COLD_DAYS 正边界：30 天+1s 前的会话必须进冷集（写死 30 同理；
     # -1s 避开 seconds 截断的相等竞态）
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     edge = f"{base}-edge30"
-    _mk_session(edge, (datetime.now(timezone.utc)
+    _mk_session(edge, (datetime.now(UTC)
                        - timedelta(days=30, seconds=1)).isoformat(
                            timespec="seconds"))
     with db_mod.conn() as c:

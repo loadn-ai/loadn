@@ -65,7 +65,7 @@ class EngineDaemon:
         try:
             line = await asyncio.wait_for(reader.readline(), timeout=15)
             hello = json.loads(line)
-        except (asyncio.TimeoutError, OSError, ValueError):
+        except (TimeoutError, OSError, ValueError):
             writer.close()
             return
         if hello.get("auth") != self.token:

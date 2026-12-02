@@ -83,7 +83,7 @@ async def with_file_lock(raw: str | Path, fn: Callable[[], Awaitable[_T]],
     timeout = FILE_LOCK_TIMEOUT_S if timeout_s is None else timeout_s
     try:
         await asyncio.wait_for(lock.acquire(), timeout=timeout)
-    except asyncio.TimeoutError:      # py3.10 尚未与内建 TimeoutError 合并
+    except TimeoutError:
         raise ToolError(
             f"文件正被另一并行任务编辑，等待 {timeout:.0f}s 超时未获得写入权："
             f"{raw}（重试，或等该任务完成）") from None

@@ -2,6 +2,8 @@
 schedule，与平台升级解耦）。"""
 from __future__ import annotations
 
+from datetime import UTC
+
 from fastapi import APIRouter, HTTPException
 
 from ... import db as db_mod
@@ -26,13 +28,13 @@ def install_routine(key: str, body: dict = None):
     t = next((x for x in routines_mod.ROUTINES if x["key"] == key), None)
     if t is None:
         raise HTTPException(404, f"模板不存在: {key}")
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from ...cron import next_run_iso
     body = body or {}
     cron = str(body.get("cron") or t["cron"])
     try:
-        due = next_run_iso(cron, datetime.now(timezone.utc))
+        due = next_run_iso(cron, datetime.now(UTC))
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     with db_mod.conn() as c:

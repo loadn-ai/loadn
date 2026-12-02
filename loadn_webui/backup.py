@@ -25,7 +25,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import PATHS
@@ -57,7 +57,7 @@ RETENTION_DAYS = 30
 
 
 def _backup_dir(date: str | None = None) -> Path:
-    d = date or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    d = date or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     return BACKUP_ROOT / d
 
 
@@ -134,7 +134,7 @@ def cmd_backup_run(full_workspace: bool = False) -> int:
 
     # manifest
     manifest = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "data_root": str(data_root),
         "full_workspace": full_workspace,
         "errors": errors,

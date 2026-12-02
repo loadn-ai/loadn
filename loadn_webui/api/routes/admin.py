@@ -21,6 +21,8 @@ from ...util import iso
 
 router = APIRouter(prefix="/api")
 
+from datetime import UTC
+
 from ._common import _RES_SERVICE_FIELDS
 
 
@@ -150,8 +152,8 @@ def resources_history():
 
     在 _ADMIN_READ_PREFIXES /api/admin/resources 覆盖内：普通 cookie 用户 403。
     """
-    from datetime import datetime, timedelta, timezone
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    from datetime import datetime, timedelta
+    cutoff = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
     with db_mod.conn() as c:
         last = {r["target"]: r for r in c.execute(
             "SELECT h.* FROM ping_history h JOIN ("
@@ -765,7 +767,7 @@ def system_overview():
     运行版本（RELEASE.json 或包版本）。engines 探测不在此聚合——
     前端复用公开 /api/health（各 spec subprocess 探测已有现成面）。
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from ... import ops as ops_mod  # 同包复用（R7 常量与读法单一真源）
     from ... import scheduler as sched_mod
@@ -846,7 +848,7 @@ def system_overview():
                     "upgrade_available": newer, "releases": releases},
         "runtime": {
             "pid": os.getpid(),
-            "started_at": (datetime.fromtimestamp(started, timezone.utc).isoformat()
+            "started_at": (datetime.fromtimestamp(started, UTC).isoformat()
                            if started else None),
             "uptime_s": round(time.time() - started, 1) if started else None,
             "disk": disk, "db_size_mb": db_mb},

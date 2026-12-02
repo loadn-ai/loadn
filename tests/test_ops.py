@@ -319,3 +319,131 @@ def test_backup_retention_version_downgrade(fake_env, monkeypatch):
     ops._backup_db("v0.3.0")
     assert (bk / "db-pre-v0.3.0.db").exists(), "新备份被保留了"
     assert len(list(bk.glob("db-pre-*.db"))) == 3, "总量仍是 3 份"
+
+
+# ---------------------------------------------------------------- venv 解释器（v0.7.85：3.10 退役）
+
+def _fake_python(path, ver: str) -> str:
+    """假解释器脚本：-c 探版本打印 ver；其余调用一律 exit 0。"""
+    path.write_text(f'#!/bin/sh\nif [ "$1" = "-c" ]; then echo "{ver}"; fi\nexit 0\n')
+    path.chmod(0o755)
+    return str(path)
+
+
+def _recording_run(calls: list):
+    """subprocess.run 替身：记录命令行，全部成功。"""
+    import types
+
+    def run(cmd, **kw):
+        calls.append([str(c) for c in cmd])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    return run
+
+
+def test_min_py_agrees_with_pyproject():
+    """单一真源对赌：ops.MIN_PY 必须等于 pyproject requires-python 的下限。"""
+    import re
+    from pathlib import Path
+    pyproject = Path(ops.__file__).resolve().parents[1] / "pyproject.toml"
+    m = re.search(r'requires-python\s*=\s*">=(\d+)\.(\d+)"', pyproject.read_text())
+    assert m, "pyproject requires-python 形态变了"
+    assert ops.MIN_PY == (int(m.group(1)), int(m.group(2)))
+
+
+def test_build_python_env_override_wins(tmp_path, monkeypatch):
+    """LOADN_BUILD_PYTHON 显式指定：版本达标即用（候选表不参与）。"""
+    py = _fake_python(tmp_path / "python3.12", "3.12")
+    monkeypatch.setenv("LOADN_BUILD_PYTHON", py)
+    monkeypatch.setattr(ops, "_PY_CANDIDATES", ("/nonexistent",))
+    assert ops._build_python() == py
+
+
+def test_build_python_env_rejects_missing_and_old(tmp_path, monkeypatch, capsys):
+    """显式指定的路径不存在/版本不足：直接拒并说明（不静默回落候选表）。"""
+    monkeypatch.setenv("LOADN_BUILD_PYTHON", str(tmp_path / "nope"))
+    assert ops._build_python() is None
+    assert "不存在" in capsys.readouterr().err
+    old = _fake_python(tmp_path / "python3.10", "3.10")
+    monkeypatch.setenv("LOADN_BUILD_PYTHON", old)
+    assert ops._build_python() is None
+    assert "版本不足" in capsys.readouterr().err
+
+
+def test_build_python_walks_candidates_skipping_old(tmp_path, monkeypatch):
+    """无 env：候选表按序探版本，跳过旧版本/不存在的，取首个达标的。"""
+    old = _fake_python(tmp_path / "python3.10", "3.10")
+    new = _fake_python(tmp_path / "python3.12", "3.12")
+    monkeypatch.delenv("LOADN_BUILD_PYTHON", raising=False)
+    monkeypatch.setattr(ops, "_PY_CANDIDATES", (old, str(tmp_path / "absent"), new))
+    assert ops._build_python() == new
+
+
+def test_build_python_none_found_prints_hint(tmp_path, monkeypatch, capsys):
+    """全军覆没：None + 指引（含 LOADN_BUILD_PYTHON 教法）；sys.executable 兜底也参与判定。"""
+    import sys
+    old = _fake_python(tmp_path / "python3.10", "3.10")
+    monkeypatch.delenv("LOADN_BUILD_PYTHON", raising=False)
+    monkeypatch.setattr(ops, "_PY_CANDIDATES", (old,))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "gone"))
+    assert ops._build_python() is None
+    err = capsys.readouterr().err
+    assert "找不到 Python" in err and "LOADN_BUILD_PYTHON=" in err
+    assert old in err, "版本不足的候选要列出来"
+
+
+def test_wheelhouse_name_carries_python_version():
+    """wheelhouse 目录名 = lock 哈希 + 解释器版本（cp312 轮子不跨版本）。"""
+    assert ops._wheelhouse_name("c9a2ca1e", (3, 12)) == "c9a2ca1e-py312"
+
+
+def _release_with_python(env, version: str, python: str | None):
+    d = _make_release(env, version)
+    if python:
+        info = json.loads((d / "RELEASE.json").read_text())
+        info["python"] = python
+        info["python_version"] = "3.12"
+        (d / "RELEASE.json").write_text(json.dumps(info))
+    return d
+
+
+def test_repair_venv_new_release_reuses_recorded_python(fake_env, monkeypatch, tmp_path):
+    """v0.7.85+ release：复用 RELEASE.json 记录的解释器 + 带版本的 wheelhouse。"""
+    py = _fake_python(tmp_path / "python3.12", "3.12")
+    _release_with_python(fake_env, "v0.7.85", py)
+    (fake_env["deploy"] / "wheelhouse" / "abc12345-py312").mkdir()
+    monkeypatch.setattr(ops, "_py_version", lambda exe: (3, 12) if exe == py else None)
+    calls: list = []
+    monkeypatch.setattr(ops.subprocess, "run", _recording_run(calls))
+    assert ops.cmd_repair_venv("v0.7.85") == ops.EXIT_OK
+    assert calls[0][:3] == [py, "-m", "venv"]
+    # 所有带 --find-links 的 pip 调用都指向带版本的 wheelhouse（-e 本包 --no-deps 不带，不计）
+    fl = [c for c in calls if "--find-links" in c]
+    assert fl, "至少有一步 pip 安装"
+    assert all("abc12345-py312" in " ".join(c) for c in fl), "pip 必须指向带版本的 wheelhouse"
+
+
+def test_repair_venv_new_release_missing_versioned_wheelhouse(fake_env, monkeypatch, tmp_path, capsys):
+    """新版 release 只有旧名 wheelhouse：如实拒绝，不动 venv（不拿 3.10 轮子硬装）。"""
+    py = _fake_python(tmp_path / "python3.12", "3.12")
+    _release_with_python(fake_env, "v0.7.85", py)
+    (fake_env["deploy"] / "wheelhouse" / "abc12345").mkdir()
+    monkeypatch.setattr(ops, "_py_version", lambda exe: (3, 12) if exe == py else None)
+    calls: list = []
+    monkeypatch.setattr(ops.subprocess, "run", _recording_run(calls))
+    assert ops.cmd_repair_venv("v0.7.85") == ops.EXIT_PRECONDITION
+    assert "abc12345-py312" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_repair_venv_legacy_release_keeps_312_era_path(fake_env, monkeypatch):
+    """v0.7.84 及更早（RELEASE.json 无 python 键）：系统 python3 + 无后缀 wheelhouse 照旧。"""
+    import sys
+    _release_with_python(fake_env, "v0.7.84", None)
+    (fake_env["deploy"] / "wheelhouse" / "abc12345").mkdir()
+    calls: list = []
+    monkeypatch.setattr(ops.subprocess, "run", _recording_run(calls))
+    assert ops.cmd_repair_venv("v0.7.84") == ops.EXIT_OK
+    assert calls[0][0] in ("/usr/bin/python3", sys.executable)
+    assert calls[0][1:3] == ["-m", "venv"]
+    fl = [c for c in calls if "--find-links" in c]
+    assert fl and all("abc12345-py3" not in " ".join(c) for c in fl), "老 release 不该去找带版本的 wheelhouse"

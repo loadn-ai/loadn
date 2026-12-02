@@ -101,7 +101,7 @@ class StdioMCPConnection:
         await self.proc.stdin.drain()
         try:
             resp = await asyncio.wait_for(fut, timeout=MCP_CALL_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._pending.pop(rid, None)
             raise TimeoutError(f"MCP {self.name}.{method} 30s 无响应") from None
         if "error" in resp:

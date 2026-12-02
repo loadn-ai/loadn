@@ -926,7 +926,7 @@ def prune_events(c: sqlite3.Connection, sid: str, retain_days: float,
     cutoff 已多留 24h 缓冲）。返回删除行数。
     """
     import datetime as _dt
-    cutoff = (_dt.datetime.now(_dt.timezone.utc)
+    cutoff = (_dt.datetime.now(_dt.UTC)
               - _dt.timedelta(days=retain_days + 1)).isoformat()
     final = ("done", "error", "stopped", "interrupted")
     marks = ",".join("?" * len(final))

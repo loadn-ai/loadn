@@ -181,7 +181,7 @@ class GrepTool(Tool):
         try:
             out, err = await asyncio.wait_for(proc.communicate(),
                                               timeout=_RG_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await kill_process_group(proc)
             raise ToolError(f"Grep（rg）超时 {_RG_TIMEOUT_S:.0f}s 已终止；"
                             "建议收窄 path 或加 glob 过滤") from None

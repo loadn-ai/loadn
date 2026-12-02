@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from . import db as db_mod
 from .util import get_logger, iso
@@ -244,7 +244,7 @@ def resume_await_jobs(sid: str) -> int:
             jids = [int(x) for x in json.loads(raw)]
         except (TypeError, ValueError, json.JSONDecodeError):
             return 0
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         n = 0
         for jid in jids:
             job = db_mod.get_job(c, jid)
@@ -274,7 +274,7 @@ def parse_when(at: str = "", in_: str = "", base: datetime | None = None) -> str
     at: "2026-09-15 20:30" / "2026-09-15T20:30"（本地时区）/ 绝对 UTC iso
     in_: "90m" / "2h" / "3d" / "45s" / 组合 "1h30m"
     """
-    now = base or datetime.now(timezone.utc)
+    now = base or datetime.now(UTC)
     if in_:
         total = 0.0
         import re
@@ -294,9 +294,9 @@ def parse_when(at: str = "", in_: str = "", base: datetime | None = None) -> str
             except ValueError:
                 continue
         if dt is None:
-            # 已是 ISO 带时区（如前端 toISOString 产物）直接收；Z 后缀是
-            # 3.11 语法（本机 3.10 fromisoformat 不认）——归一成 +00:00，
-            # 毫秒截到秒（调度精度不需要）
+            # 已是 ISO 带时区（如前端 toISOString 产物）直接收；Z 后缀与毫秒
+            # （3.11+ fromisoformat 原生可解析）仍统一归一成 +00:00、毫秒截到秒
+            # （调度精度不需要；兼容历史输入形态）
             import re
             iso = at.strip()
             if iso.endswith("Z"):
@@ -308,7 +308,7 @@ def parse_when(at: str = "", in_: str = "", base: datetime | None = None) -> str
                 raise ValueError(f"无法解析 --at {at!r}（如 2026-09-15 20:30）") from e
         if dt.tzinfo is None:
             dt = dt.astimezone()          # 本地时区（CLI 用户口径）
-        return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+        return dt.astimezone(UTC).isoformat(timespec="seconds")
     raise ValueError("需要 --at 或 --in 之一")
 
 
@@ -380,7 +380,7 @@ class Scheduler:
         # 会话路径永远够不着——生产 2.5 万行无界增长）
         try:
             from .config import CONFIG
-            cutoff = (datetime.now(timezone.utc)
+            cutoff = (datetime.now(UTC)
                       - _timedelta_s(86400 * (CONFIG.run.events_retain_days
                                               + 1))).isoformat()
             with db_mod.conn() as c:
@@ -403,7 +403,7 @@ class Scheduler:
         # 任务列表长草）。保留 DONE_JOB_RETAIN_DAYS 天供排查，幂等 DELETE
         # 全表扫（表行数百量级）每轮无感
         try:
-            cutoff = (datetime.now(timezone.utc)
+            cutoff = (datetime.now(UTC)
                       - _timedelta_s(86400 * DONE_JOB_RETAIN_DAYS)
                       ).isoformat(timespec="seconds")
             with db_mod.conn() as c:
@@ -443,7 +443,7 @@ class Scheduler:
         # new_session 类每轮造一个孤儿会话+整套 workspace，IO 降级持续
         # 多久堆多久（故障注入侦查实证）。claim 自身的失败原样上抛（tick
         # 记日志，下轮再试——不投递不放大）。
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             claim_due = _next_due(job, now) or (now + _timedelta_s(86400)
                                                 ).isoformat(timespec="seconds")
@@ -700,7 +700,7 @@ class Scheduler:
                 log.warning("heartbeat：连续 3 轮无产出，降频为 2h（面板可查）")
             return False                       # 三防②：空转轮不投递
         # 投递（new_session 复用现有路径，prompt 用巡检模板）
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         fired = await self._fire_new_session(
             {**job, "prompt": heartbeat_prompt(),
              "profile": job["profile"] or "assistant",
@@ -746,7 +746,7 @@ class Scheduler:
         count=False（忙跳过/降频跳过）只推 due_at 不动 label——被忙挡住
         的那轮没有产出机会，不该计数。label 解析带 try（用户改出非数字
         尾标不炸——否则 20s 热循环）。"""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         next_due = _next_due(job, now)
         if not count:
             with db_mod.conn() as c:
@@ -787,7 +787,7 @@ def ensure_heartbeat(engine) -> None:
             "AND kind='new_session'").fetchone()
         if row is not None:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         db_mod.create_job(
             c, kind="new_session", label="🫀 心跳巡检",
             prompt=__import__("loadn_webui.routines", fromlist=["heartbeat_prompt"]).heartbeat_prompt(),

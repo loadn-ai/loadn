@@ -124,7 +124,7 @@ async def _run_hook(command: str, payload: dict):
             proc.communicate(json.dumps(payload, ensure_ascii=False)
                              .encode("utf-8", errors="replace")),
             timeout=HOOK_TIMEOUT_S)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         await proc.wait()
         return None   # 超时=放行（不阻断），由日志观察

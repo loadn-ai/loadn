@@ -167,7 +167,7 @@ class BashTool(Tool):
             try:
                 chunk = await asyncio.wait_for(proc.stdout.read(65536),
                                                timeout=remaining)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # 60s 线（或降级路径的 timeout 线）到：转后台收养或超时杀。
                 # 此后本函数绝不再碰 proc.stdout——读权整体移交收养 reader
                 # （wait_for 取消 read 后数据留在流缓冲，不丢）。
@@ -219,7 +219,7 @@ class BashTool(Tool):
                 chunk = await asyncio.wait_for(proc.stdout.read(65536),
                                                timeout=max(
                                                    0.05, deadline - time.monotonic()))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
             if not chunk:
                 break

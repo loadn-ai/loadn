@@ -331,7 +331,7 @@ class EgressProxy:
                 # 2s 优雅上限后放行，遗留任务随 loop 关闭收场。
                 try:
                     await asyncio.wait_for(srv.wait_closed(), timeout=2)
-                except (asyncio.TimeoutError, TimeoutError):
+                except TimeoutError:
                     pass
 
     async def _handle(self, reader: asyncio.StreamReader,
@@ -358,7 +358,7 @@ class EgressProxy:
             else:
                 await self._plain_http(reader, writer, method, target,
                                         headers_raw, sid)
-        except (asyncio.TimeoutError, OSError, ValueError):
+        except (TimeoutError, OSError, ValueError):
             pass
         finally:
             try:
@@ -481,7 +481,7 @@ class EgressProxy:
         try:
             upstream = await asyncio.wait_for(
                 asyncio.open_connection(host, port), timeout=15)
-        except (OSError, asyncio.TimeoutError):
+        except (TimeoutError, OSError):
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             await writer.drain()
             return
@@ -517,7 +517,7 @@ class EgressProxy:
         try:
             up_r, up_w = await asyncio.wait_for(
                 asyncio.open_connection(host, port), timeout=15)
-        except (OSError, asyncio.TimeoutError):
+        except (TimeoutError, OSError):
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             await writer.drain()
             return
@@ -577,8 +577,7 @@ class EgressProxy:
                     f"Connection: close\r\n\r\n")
             writer.write(head.encode("latin1") + resp_body)
             await writer.drain()
-        except (OSError, ValueError, _hx.HTTPError, asyncio.TimeoutError,
-                asyncio.IncompleteReadError) as e:
+        except (TimeoutError, OSError, ValueError, _hx.HTTPError, asyncio.IncompleteReadError) as e:
             log.exception("LLM 网关转发失败")
             msg = f"gateway error: {type(e).__name__}".encode()
             head = (b"HTTP/1.1 502 Bad Gateway\r\n"
@@ -609,7 +608,7 @@ class EgressProxy:
                         break
                     wb.write(chunk)
                     await wb.drain()
-            except (OSError, asyncio.TimeoutError):
+            except (TimeoutError, OSError):
                 pass
             finally:
                 try:

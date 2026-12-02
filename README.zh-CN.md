@@ -8,7 +8,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/loadn-ai/loadn/ci.yml?branch=main&label=CI)](https://github.com/loadn-ai/loadn/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/loadn-ai/loadn)](https://github.com/loadn-ai/loadn/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Code Style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Tests](https://img.shields.io/badge/tests-1884%20%C2%B7%200%20API%20calls-green)](tests/TEST-PLAN.md)
 
@@ -48,7 +48,7 @@ Anthropic 形态或 OpenAI 兼容端点，不依赖任何外部服务。
 | `desktop/` | 桌面发行版：Tauri 壳 + Debian rootfs，整个执行域运行在 macOS / Windows 内的 Linux 虚拟机中 | `desktop/image/` 构建流水线 |
 | `ui/` | 管理中心 React 前端（安全 / 资源 / 组织面板） | `cd ui && npm run build` |
 
-**状态。** v0.7.x（beta），持续维护中；最新发版 v0.7.84（已在 PyPI）。本
+**状态。** v0.7.x（beta），持续维护中；最新发版 v0.7.85（已在 PyPI；需 Python ≥ 3.11）。本
 README 跟随 `main`——[Unreleased](CHANGELOG.md#unreleased) 下的条目尚未
 进入 PyPI wheel。CLI argv 契约、`stream-json` 方言与配置键遵循语义化版本；
 破坏性变更随每次 minor 发布在 [CHANGELOG.md](CHANGELOG.md) 中预告。
@@ -238,7 +238,8 @@ flowchart TB
 
 ## 快速开始
 
-**1 · 安装**（Python ≥ 3.10；Debian 12+/Ubuntu 23.04+ 的系统 Python 请
+**1 · 安装**（Python ≥ 3.11，v0.7.85 起 3.10 退役；Debian 12+/Ubuntu 23.04+ 的系统
+Python 请
 装进 venv）：
 
 ```bash
@@ -298,7 +299,7 @@ https://github.com/loadn-ai/loadn && cd loadn && pip install -e ".[webui]"`，
 | `dev` | 测试与 lint 工具链（pytest、ruff、playwright） |
 | `webui` | `loadn-web` 平台依赖（FastAPI、cryptography 等） |
 
-> TUI 注：在 Python 3.10/3.11 上验证过。Python 3.12 下伪终端环境
+> TUI 注：在 Python 3.11 上验证过。Python 3.12 下伪终端环境
 > （pexpect、`script(1)`、部分 CI runner）中 textual 8.x 可能不向输入框
 > 投递按键事件——基础 REPL（`LOADN_NO_TUI=1`）不受影响。
 </details>

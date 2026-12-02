@@ -16,6 +16,7 @@ import signal
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -241,7 +242,7 @@ def _plan_should_trigger(c, sid: str) -> bool:
     ②todos 未清（任务进行中）→ False（续聊不是新任务）；
     ③上一 turn 终态距今 <30 分钟 → False（连续对话）；
     其余 → True（新任务）。"""
-    from datetime import datetime, timezone
+    from datetime import datetime
     if db_mod.kv_get(c, f"plan:{sid}"):
         return True
     if db_mod.kv_get(c, f"todos:{sid}"):
@@ -252,7 +253,7 @@ def _plan_should_trigger(c, sid: str) -> bool:
     if row is not None:
         try:
             last = datetime.fromisoformat(row["finished_at"])
-            if (datetime.now(timezone.utc) - last).total_seconds() < 1800:
+            if (datetime.now(UTC) - last).total_seconds() < 1800:
                 return False
         except (TypeError, ValueError):
             pass
@@ -1223,7 +1224,7 @@ class Engine:
                 out, _ = await asyncio.wait_for(proc.communicate(), timeout=left)
                 rc: int | None = proc.returncode
                 tail = (out or b"").decode("utf-8", "replace")[-400:].strip()
-            except (asyncio.TimeoutError, TimeoutError):   # 3.10 双类坑（a4927b3）
+            except TimeoutError:   # 首响限时超时（a4927b3）
                 try:
                     os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                 except OSError:

@@ -114,7 +114,7 @@ async def event_stream(sid: str, request: Request):
                     return
                 try:
                     eid, type_, data = await asyncio.wait_for(q.get(), timeout=PING_S)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     yield ": ping\n\n"
                     continue
                 if eid <= last_id:

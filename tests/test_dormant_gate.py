@@ -8,7 +8,7 @@ state.json round 字段式假动作——400 轮行为先例压倒 2KB 软指令
 await 暂停/恢复通道（用户回话自动恢复）。
 """
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from loadn_webui import db as db_mod
 from loadn_webui.scheduler import (
@@ -21,7 +21,7 @@ from loadn_webui.scheduler import (
 )
 from loadn_webui.util import iso
 
-_NOW = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
 
 
 def _job_dict(**kw):

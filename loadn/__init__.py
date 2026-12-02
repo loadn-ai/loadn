@@ -1,6 +1,6 @@
 """loadn（读 load-n）——自研 Claude Code 内涵的原生 agent 引擎。
 
-Python 3.10+ / asyncio，仅一个运行时依赖（httpx）。CLI 输出刻意兼容 claude CLI
+Python 3.11+ / asyncio，仅一个运行时依赖（httpx）。CLI 输出刻意兼容 claude CLI
 stream-json 契约（宿主以子进程接入，判死/记账/SSE 外层零改动），
 同时可独立使用（REPL/headless）。工程详设见仓库计划文档。
 
@@ -12,7 +12,7 @@ import os
 import shutil
 from pathlib import Path
 
-__version__ = "0.7.84"
+__version__ = "0.7.85"
 
 
 def loadn_home() -> Path:

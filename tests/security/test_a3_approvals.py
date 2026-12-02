@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time as time_mod
+from datetime import UTC
 
 import pytest_asyncio
 
@@ -266,8 +267,8 @@ def test_r3_sweep_expired_clears_zombies(tmp_path):
     # 造一条已过期的：created_at 拨回 2 天前
     stale = ap.create("s-sw", "mail_send", {"to": "d@e.f"})
     with ap._conn() as c:
-        from datetime import datetime, timedelta, timezone
-        old_t = (datetime.now(timezone.utc)
+        from datetime import datetime, timedelta
+        old_t = (datetime.now(UTC)
                  - timedelta(days=2)).isoformat(timespec="seconds")
         c.execute("UPDATE approvals SET created_at=? WHERE id=?",
                   (old_t, stale["id"]))

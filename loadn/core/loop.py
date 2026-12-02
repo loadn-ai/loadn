@@ -935,7 +935,7 @@ class AgentCore:
                         content = post.output_override or raw
                 except ToolError as e:
                     content, is_error = str(e), True
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     content = f"工具 {name} 执行超时（>{tool.timeout_s or 300}s）"
                     is_error = True
                 except Exception as e:  # noqa: BLE001 — 工具异常回填不炸循环
@@ -1062,7 +1062,7 @@ class AgentCore:
         try:
             await _aio.wait_for(
                 _aio.gather(*pending, return_exceptions=True), timeout_s)
-        except _aio.TimeoutError:
+        except TimeoutError:
             log.warning("后台任务排空超时 %ss（丢弃尾部）", timeout_s)
         self._bg_tasks.clear()
 

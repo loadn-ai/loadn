@@ -19,6 +19,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -113,10 +114,10 @@ async def lifespan(app: FastAPI):
     # 只在该会话下一 turn 收尾时触发（长期不活跃会话的存量永不收缩，
     # 生产 63% 超期）。'*' 广播行由调度 tick 常态清（另一路）
     try:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from .. import db as _db
-        cutoff = (datetime.now(timezone.utc)
+        cutoff = (datetime.now(UTC)
                   - timedelta(days=CONFIG.run.events_retain_days
                               + 1)).isoformat()
         final = ("done", "error", "stopped", "interrupted")

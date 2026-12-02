@@ -18,7 +18,7 @@ import hashlib
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import PATHS
@@ -181,7 +181,7 @@ def audit(type_: str, detail: dict, *, sid: str | None = None,
     """追加一条审计事件（链式哈希 + 惰性日锚点；永不抛）。"""
     if type_ not in TYPES:
         raise ValueError(f"未知审计事件类型 {type_!r}（TYPES 枚举外）")
-    ts = datetime.now(timezone.utc).isoformat(timespec="microseconds")  # 秒级在同秒多写下链尾判定不稳（实测教训）
+    ts = datetime.now(UTC).isoformat(timespec="microseconds")  # 秒级在同秒多写下链尾判定不稳（实测教训）
     detail_json = json.dumps(detail, ensure_ascii=False, default=str)
     # P0-5：账本永不落明文凭证——记账前统一过 URL 脱敏（userinfo/query
     # 里的 token 一律 ***；哈希链在脱敏后文本上计算，校验天然一致）
@@ -233,13 +233,13 @@ def _maybe_anchor(head_hash: str) -> None:
     （进程内去重），跨进程由文件时间戳幂等；日终链头由次日首写补锚。
     """
     global _last_anchor_day
-    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    today = datetime.now(UTC).strftime("%Y%m%d")
     _last_anchor_day = today       # 仅作展示/调试态；锚点每次写入都覆盖更新
     try:
         d = _anchor_dir()
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"{today}.txt"
-        f.write_text(datetime.now(timezone.utc).isoformat(timespec="seconds")
+        f.write_text(datetime.now(UTC).isoformat(timespec="seconds")
                      + " " + head_hash + "\n")
         f.chmod(0o600)
     except OSError:

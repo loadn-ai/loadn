@@ -4,6 +4,7 @@ tick 在测试自己的 loop 里跑（独立 Engine 实例，db 共享）——�
 全局 SCHEDULER 20s 才扫一轮且测试 job 即建即触发，不与其竞速。
 """
 import asyncio
+from datetime import UTC
 
 import pytest
 import pytest_asyncio
@@ -140,8 +141,8 @@ async def test_api_schedule_crud(client):
 
 
 async def test_parse_when_roundtrip():
-    from datetime import datetime, timezone
-    now = datetime(2026, 9, 15, 8, 0, tzinfo=timezone.utc)
+    from datetime import datetime
+    now = datetime(2026, 9, 15, 8, 0, tzinfo=UTC)
     assert parse_when(in_="90m", base=now) == "2026-09-15T09:30:00+00:00"
     assert parse_when(in_="1h30m", base=now) == "2026-09-15T09:30:00+00:00"
     # UTC ISO 直收（前端传的就是这个口径）
@@ -471,12 +472,12 @@ async def test_r3_broadcast_events_pruned(client, monkeypatch):
     """三轮修（backlog 清）对赌：'*' 广播行（egress 逐请求双写，不挂
     turn——prune 的会话路径永远够不着，生产 2.5 万行无界增长）按保留窗
     清理；新行不动；hard_keep 兜底总量。"""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from loadn_webui import db as db_mod
-    old = (datetime.now(timezone.utc)
+    old = (datetime.now(UTC)
            - timedelta(days=30)).isoformat(timespec="seconds")
-    fresh = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    fresh = datetime.now(UTC).isoformat(timespec="seconds")
     with db_mod.conn() as c:
         for _ in range(5):
             c.execute("INSERT INTO session_events(session_id, type, "
@@ -485,7 +486,7 @@ async def test_r3_broadcast_events_pruned(client, monkeypatch):
         c.execute("INSERT INTO session_events(session_id, type, "
                   "data_json, created_at) VALUES('*', 'egress', '{}', ?)",
                   (fresh,))
-        cutoff = (datetime.now(timezone.utc)
+        cutoff = (datetime.now(UTC)
                   - timedelta(days=8)).isoformat(timespec="seconds")
         gone = db_mod.prune_broadcast(c, cutoff)
         assert gone >= 5
@@ -576,12 +577,12 @@ async def test_slug_label_not_in_delivery(sched, client):
 
 async def test_done_job_gc_on_tick(sched):
     """A-3b：done 超保留期清理（7 天）；新 done 保留；active 不动。"""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from loadn_webui.scheduler import DONE_JOB_RETAIN_DAYS
-    old = (datetime.now(timezone.utc)
+    old = (datetime.now(UTC)
            - timedelta(days=DONE_JOB_RETAIN_DAYS + 1)).isoformat()
-    fresh = datetime.now(timezone.utc).isoformat()
+    fresh = datetime.now(UTC).isoformat()
     with db_mod.conn() as c:
         j_old = db_mod.create_job(c, kind="message", session_id="s-gc",
                                   label="旧尸体", prompt="x", due_at=old,

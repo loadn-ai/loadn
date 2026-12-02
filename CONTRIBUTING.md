@@ -17,7 +17,7 @@ pytest -q                        # webui 测试自动包含
 cd ui && npm install && npm run build   # 改前端必跑（dist 随 release 发布）
 ```
 
-CI（.github/workflows/ci.yml）跑同样内容：ruff + 3.10-3.12 矩阵 +
+CI（.github/workflows/ci.yml）跑同样内容：ruff + 3.11-3.12 矩阵 +
 gitleaks + 覆盖率门禁（双包 83% / webui 单包 81%，只升不降）+ 前端构建 +
 evals 场景门（定时，每周一）+ 突变杀伤率门（weekly，8 文件子集）。本地全绿 ≈ CI 全绿。
 
@@ -40,7 +40,8 @@ evals 场景门（定时，每周一）+ 突变杀伤率门（weekly，8 文件�
 
 ## 代码约定
 
-- Python **3.10+**（禁 3.11+ 专有语法：`asyncio.TaskGroup`/`except*`/`typing.Self`）
+- Python **3.11+**（v0.7.85 起 3.10 退役；禁 3.12+ 专有语法：PEP 695 `type` 别名/
+  泛型方括号、`itertools.batched`、`typing.override`——CI 矩阵含 3.11）
 - 文件顶部 `from __future__ import annotations`；模块 docstring 说明职责
 - 数值阈值进 `constants.py`；引擎纪律常量不散落业务代码
 - 工具错误是特性：抛 `ToolError` 回填让模型自救，绝不炸穿循环

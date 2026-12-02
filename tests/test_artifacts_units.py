@@ -146,7 +146,7 @@ def test_agent_attribution_explicit_and_window(aw):
     import datetime as _dt
 
     def iso_at(sec_ago: float) -> str:
-        return (_dt.datetime.now(_dt.timezone.utc)
+        return (_dt.datetime.now(_dt.UTC)
                 - _dt.timedelta(seconds=sec_ago)).isoformat()
 
     # turn1：单 agent（马洛）窗口 [100s 前, 10s 前]
@@ -189,7 +189,7 @@ def test_agent_attribution_multi_agent_no_window_fallback(aw):
     import datetime as _dt
 
     def iso_at(sec_ago: float) -> str:
-        return (_dt.datetime.now(_dt.timezone.utc)
+        return (_dt.datetime.now(_dt.UTC)
                 - _dt.timedelta(seconds=sec_ago)).isoformat()
 
     with db_mod.conn() as c:

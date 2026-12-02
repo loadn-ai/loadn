@@ -3,7 +3,7 @@
 架构（docs/RELEASE.md）：
   /opt/loadn/releases/vX.Y.Z/   每版自包含（代码+venv+前端+行为资产默认值）
   /opt/loadn/current -> vX.Y.Z  原子符号链接（ln -sfn + mv -T 双步换）
-  /opt/loadn/wheelhouse/        离线 wheel 缓存（按 lock 哈希复用）
+  /opt/loadn/wheelhouse/        离线 wheel 缓存（按 lock 哈希+解释器版本复用）
   数据根 LOADN_WEBUI_HOME        原地不动（零迁移）
 
 流水线：tag → build（archive/前端/venv/冒烟）→ upgrade（preflight/DB 备份/
@@ -25,6 +25,7 @@ import sys
 import time
 import urllib.request
 from contextlib import contextmanager
+from datetime import UTC
 from pathlib import Path
 
 # ---------------------------------------------------------------- 路径常量
@@ -86,8 +87,8 @@ EXIT_ROLLBACK_FAILED = 4
 
 def _log(msg: str) -> None:
     """操作审计行（终端 + ops.log）。"""
-    from datetime import datetime, timezone
-    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    from datetime import datetime
+    ts = datetime.now(UTC).isoformat(timespec="seconds")
     line = f"{ts} {msg}"
     print(line)
     try:
@@ -207,7 +208,7 @@ def cmd_versions() -> int:
         return 0
     dep = _read_deploy_json()
     cur = _current_version()
-    print(f"{'版本':12s} {'git_sha':10s} {'built_at':20s} {'标记':10s} venv")
+    print(f"{'版本':12s} {'git_sha':10s} {'built_at':20s} {'标记':10s} venv py")
     for v in rels:
         info = _read_release_json(v)
         sha = info.get("git_sha", "?")[:10]
@@ -219,7 +220,7 @@ def cmd_versions() -> int:
             marks.append("previous")
         venv_ok = (RELEASES_DIR / v / ".venv" / "bin" / "python").exists()
         print(f"{v:12s} {sha:10s} {built:20s} {','.join(marks) or '-':10s}"
-              f" {'✓' if venv_ok else '✗'}")
+              f" {'✓' if venv_ok else '✗':4s} {info.get('python_version') or '-'}")
     return 0
 
 
@@ -340,12 +341,19 @@ def cmd_release_build(tag: str, *, skip_ui: bool = False,
         print("✗ requirements.prod.lock 不存在", file=sys.stderr)
         return EXIT_PRECONDITION
     lock_hash = _file_hash(lock_file)
-    wh = WHEELHOUSE_DIR / lock_hash
-    print(f"[3/5] wheelhouse {wh.name}（{'命中' if wh.exists() else '预热中'}）")
+    # venv 基础解释器先定：wheelhouse 按解释器版本分键（cp312 轮子装不进
+    # 别的版本），预热也要用同一个解释器下载
+    build_py = _build_python()
+    if not build_py:
+        return EXIT_PRECONDITION
+    py_ver = _py_version(build_py) or (0, 0)
+    wh = WHEELHOUSE_DIR / _wheelhouse_name(lock_hash, py_ver)
+    print(f"[3/5] wheelhouse {wh.name}（{'命中' if wh.exists() else '预热中'}）"
+          f"· 解释器 {build_py}（{'.'.join(map(str, py_ver))}）")
     if not wh.exists():
         wh.mkdir(parents=True)
         r = subprocess.run(
-            [sys.executable, "-m", "pip", "download",
+            [build_py, "-m", "pip", "download",
              "-r", str(lock_file), "-d", str(wh)],
             cwd=repo, capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
@@ -366,25 +374,10 @@ def cmd_release_build(tag: str, *, skip_ui: bool = False,
     # venv 构建（在最终位置）
     print("[4/5] venv 构建（离线安装）")
     venv_dir = build_dir / ".venv"
-    venv_python = venv_dir / "bin" / "python"
-    # 用系统 Python 建 venv：venv-from-venv 的 bin/python 是符号链→
-    # 开发环境路径（/data/code/...），沙箱不挂载即断（exit 126 实测根因）
-    system_python = "/usr/bin/python3"
-    if not Path(system_python).exists():
-        system_python = sys.executable       # 兜底（非 Linux 场景）
-    subprocess.run([system_python, "-m", "venv", str(venv_dir)], check=True)
-    subprocess.run(
-        [str(venv_python), "-m", "pip", "install", "--no-index",
-         "--find-links", str(wh), "setuptools>=61", "wheel", "pip",
-         "-q"], check=True, timeout=300)
-    subprocess.run(
-        [str(venv_python), "-m", "pip", "install", "--no-index",
-         "--find-links", str(wh), "-r", str(lock_file), "-q"],
-        check=True, timeout=600)
-    subprocess.run(
-        [str(venv_python), "-m", "pip", "install", "--no-deps",
-         "--no-build-isolation", "-e", str(build_dir), "-q"],
-        check=True, timeout=300)
+    # 基础解释器由 _build_python 选定（≥ MIN_PY 且树在沙箱可见路径）：
+    # venv 的 bin/python 是符号链→指向开发环境路径（/data/code/...）或 uv
+    # 家目录时，沙箱不挂载即断（exit 126 实测根因）
+    _venv_build(venv_dir, build_py, wh, lock_file, build_dir)
 
     # console script 自举改写（见 _patch_entry_scripts docstring：生产
     # agent 以 `python3 $CLI` 形态调用是宪法模板历史教法，系统解释器
@@ -392,11 +385,13 @@ def cmd_release_build(tag: str, *, skip_ui: bool = False,
     _patch_entry_scripts(venv_dir)
 
     # 5) RELEASE.json + 冒烟
-    from datetime import datetime, timezone
+    from datetime import datetime
     release_info = {
         "version": tag, "git_sha": git_sha, "tag": tag,
-        "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "lock_hash": lock_hash,
+        # venv 基础解释器（repair-venv 复用；无此键=3.10 时代的老 release）
+        "python": build_py, "python_version": ".".join(map(str, py_ver)),
     }
     (build_dir / "RELEASE.json").write_text(
         json.dumps(release_info, ensure_ascii=False, indent=2))
@@ -410,7 +405,8 @@ def cmd_release_build(tag: str, *, skip_ui: bool = False,
             return EXIT_PRECONDITION
 
     # mv 已在 venv 构建前完成
-    _log(f"release build {tag} sha={git_sha[:10]} lock={lock_hash}")
+    _log(f"release build {tag} sha={git_sha[:10]} lock={lock_hash} "
+         f"py={'.'.join(map(str, py_ver))}")
     print(f"✓ release {tag} → {dst}")
     return EXIT_OK
 
@@ -418,6 +414,101 @@ def cmd_release_build(tag: str, *, skip_ui: bool = False,
 def _file_hash(p: Path) -> str:
     import hashlib
     return hashlib.sha256(p.read_bytes()).hexdigest()[:8]
+
+
+# ---------------------------------------------------------------- venv 解释器
+
+# 包 requires-python >=3.11（v0.7.85 起 3.10 退役——Pillow/soupsieve 的修复版
+# 都要 3.11；tests/test_ops 对赌本常量与 pyproject 一致）。venv 的 bin/python 是
+# 指向基础解释器的符号链，解释器树必须在沙箱可见路径（/usr、/opt）——uv 家目录
+# 树（~/.local/share/uv）沙箱不挂载，引擎子进程 exit 126。
+MIN_PY = (3, 11)
+_PY_CANDIDATES = (
+    "/usr/bin/python3",                    # 系统解释器（版本够时优先，沿用既有行为）
+    "/usr/local/bin/python3.12", "/usr/local/bin/python3.11",
+    "/opt/py312/bin/python3.12", "/opt/py311/bin/python3.11",   # 独立解释器树
+)
+
+
+def _py_version(exe: str) -> tuple[int, int] | None:
+    """解释器 (major, minor)；跑不起来返 None。"""
+    try:
+        r = subprocess.run(
+            [exe, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        major, minor = r.stdout.strip().split(".")
+        return int(major), int(minor)
+    except ValueError:
+        return None
+
+
+def _build_python() -> str | None:
+    """建 venv 用的基础解释器（≥ MIN_PY）。找不到打印指引返 None（exit 2 语义）。
+
+    顺序：$LOADN_BUILD_PYTHON（显式指定，不存在/版本不足直接拒）→
+    _PY_CANDIDATES 首个可用且达标的 → sys.executable（非 Linux 无沙箱的兜底）。
+    """
+    env = os.environ.get("LOADN_BUILD_PYTHON", "").strip()
+    cands = [env] if env else [*_PY_CANDIDATES, sys.executable]
+    short: list[str] = []
+    for exe in cands:
+        if not exe or not Path(exe).is_file():
+            if env:
+                print(f"✗ LOADN_BUILD_PYTHON={exe} 不存在", file=sys.stderr)
+                return None
+            continue
+        v = _py_version(exe)
+        if v and v >= MIN_PY:
+            return exe
+        short.append(f"{exe}（{'.'.join(map(str, v)) if v else '不可执行'}）")
+    if env:
+        print(f"✗ LOADN_BUILD_PYTHON={env} 版本不足（需 ≥"
+              f"{'.'.join(map(str, MIN_PY))}）", file=sys.stderr)
+        return None
+    print(f"✗ 找不到 Python ≥{'.'.join(map(str, MIN_PY))} 的解释器"
+          "（包 requires-python 已提到 3.11，3.10 于 v0.7.85 退役）", file=sys.stderr)
+    for s in short:
+        print(f"  候选 {s} 版本不足", file=sys.stderr)
+    print("  → 装一个 3.11/3.12（解释器树须在沙箱可见路径 /usr 或 /opt），"
+          "或 LOADN_BUILD_PYTHON=/path/to/python3.12 显式指定", file=sys.stderr)
+    return None
+
+
+def _wheelhouse_name(lock_hash: str, py_ver: tuple[int, int]) -> str:
+    """wheelhouse 目录名 = lock 哈希 + 解释器版本（轮子带 cpXY 标签不跨版本）。
+
+    无后缀的旧名（v0.7.84 及更早）= 3.10 时代产物，仅 repair-venv 老 release 时沿用。
+    """
+    return f"{lock_hash}-py{py_ver[0]}{py_ver[1]}"
+
+
+def _venv_build(venv_dir: Path, base_py: str, wh: Path,
+                lock_file: Path | None, pkg_dir: Path) -> None:
+    """base_py 建 venv → 离线装 pip/setuptools → lock 清单 → -e 装包本身。
+
+    release build 与 repair-venv 共用（两条路径建出的 venv 必须同构）；
+    任何一步失败由 check=True 抛 CalledProcessError，调用方按 exit 2 处理。
+    """
+    venv_python = venv_dir / "bin" / "python"
+    subprocess.run([base_py, "-m", "venv", str(venv_dir)], check=True)
+    subprocess.run(
+        [str(venv_python), "-m", "pip", "install", "--no-index",
+         "--find-links", str(wh), "setuptools>=61", "wheel", "pip",
+         "-q"], check=True, timeout=300)
+    if lock_file is not None and lock_file.exists():
+        subprocess.run(
+            [str(venv_python), "-m", "pip", "install", "--no-index",
+             "--find-links", str(wh), "-r", str(lock_file), "-q"],
+            check=True, timeout=600)
+    subprocess.run(
+        [str(venv_python), "-m", "pip", "install", "--no-deps",
+         "--no-build-isolation", "-e", str(pkg_dir), "-q"],
+        check=True, timeout=300)
 
 
 def _patch_entry_scripts(venv_dir: Path) -> None:
@@ -1070,31 +1161,30 @@ def cmd_repair_venv(version: str) -> int:
         return EXIT_PRECONDITION
     info = _read_release_json(version)
     lock_hash = info.get("lock_hash", "")
-    wh = WHEELHOUSE_DIR / lock_hash
+    recorded = info.get("python") or ""
+    if recorded:
+        # v0.7.85+：复用建包时的解释器（wheelhouse 按其版本分键）；解释器
+        # 已不在则按规则重选（对应版本的 wheelhouse 不在会如实拒绝）
+        py_ver = _py_version(recorded) if Path(recorded).is_file() else None
+        if py_ver is None or py_ver < MIN_PY:
+            recorded = _build_python() or ""
+            if not recorded:
+                return EXIT_PRECONDITION
+            py_ver = _py_version(recorded) or (0, 0)
+        wh = WHEELHOUSE_DIR / _wheelhouse_name(lock_hash, py_ver)
+    else:
+        # v0.7.84 及更早：3.10 时代 release——系统 python3 + 无后缀 wheelhouse
+        recorded = "/usr/bin/python3"
+        if not Path(recorded).exists():
+            recorded = sys.executable       # 兜底（非 Linux 场景）
+        wh = WHEELHOUSE_DIR / lock_hash
     if not wh.exists():
-        print(f"✗ wheelhouse/{lock_hash} 不存在（需从代码仓重建）", file=sys.stderr)
+        print(f"✗ wheelhouse/{wh.name} 不存在（需从代码仓重建）", file=sys.stderr)
         return EXIT_PRECONDITION
     venv_dir = rel_dir / ".venv"
     if venv_dir.exists():
         shutil.rmtree(venv_dir)
-    venv_python = venv_dir / "bin" / "python"
-    # 用系统 Python 建 venv：venv-from-venv 的 bin/python 是符号链→
-    # 开发环境路径（/data/code/...），沙箱不挂载即断（exit 126 实测根因）
-    system_python = "/usr/bin/python3"
-    if not Path(system_python).exists():
-        system_python = sys.executable       # 兜底（非 Linux 场景）
-    subprocess.run([system_python, "-m", "venv", str(venv_dir)], check=True)
-    subprocess.run([str(venv_python), "-m", "pip", "install", "--no-index",
-                    "--find-links", str(wh), "setuptools>=61", "wheel", "pip",
-                    "-q"], check=True, timeout=300)
-    lock_file = rel_dir / "requirements.prod.lock"
-    if lock_file.exists():
-        subprocess.run([str(venv_python), "-m", "pip", "install", "--no-index",
-                        "--find-links", str(wh), "-r", str(lock_file), "-q"],
-                       check=True, timeout=600)
-    subprocess.run([str(venv_python), "-m", "pip", "install", "--no-deps",
-                    "--no-build-isolation", "-e", str(rel_dir), "-q"],
-                   check=True, timeout=300)
-    print(f"✓ venv 重建完成 → {venv_dir}")
-    _log(f"repair-venv {version}")
+    _venv_build(venv_dir, recorded, wh, rel_dir / "requirements.prod.lock", rel_dir)
+    print(f"✓ venv 重建完成 → {venv_dir}（解释器 {recorded}）")
+    _log(f"repair-venv {version} py={recorded}")
     return EXIT_OK
