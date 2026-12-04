@@ -15,6 +15,7 @@ pytest                           # 全绿再提 PR（fake provider，零 token�
 pip install -e ".[webui,dev]"
 pytest -q                        # webui 测试自动包含
 cd ui && npm install && npm run build   # 改前端必跑（dist 随 release 发布）
+cd ui && npm run race-test              # 改 messages 合并/覆盖路径必跑（ui/scripts/race-test/README.md）
 ```
 
 CI（.github/workflows/ci.yml）跑同样内容：ruff + 3.11-3.12 矩阵 +
@@ -76,7 +77,8 @@ evals 场景门（定时，每周一）+ 突变杀伤率门（weekly，8 文件�
 ## 提交流程
 
 1. fork → 分支（`feat-xxx` / `fix-xxx`）→ 提交（中文/英文均可，说明 why）
-2. `pytest` + `ruff check .` 全绿；改前端加 `cd ui && npm run build`
+2. `pytest` + `ruff check .` 全绿；改前端加 `cd ui && npm run build`；动了
+   `sendMessage`/`mergeServerMsgs`/`applyServerWindow`/`resync` 加 `npm run race-test`
 3. PR 按模板自检（影响面/验证方式/契约与安全声明）
 
 ## 发布

@@ -35,3 +35,4 @@ loadn_webui/frontend/
 loadn_webui/prompts/
 loadn_webui/profiles/
 loadn_webui/scripts/
+ui/scripts/race-test/.bundle.mjs
