@@ -563,6 +563,25 @@ class Engine:
             return False, "插话不存在（可能已随轮次结束被消费）"
         return False, "当前没有运行中的任务"
 
+    def _detach_missed_steers(self, sid: str, tid: int, at: ActiveTurn) -> list[str]:
+        """未消费插话即将转发为排队消息：摘掉它们在本轮 blocks 里的插话卡并
+        广播 steer_retracted（live 端即时摘卡），返回待转发原文列表。
+
+        必须在 assistant 消息落库**之前**调用（blocks_json 从 at.blocks 序列化）。
+        卡片语义是「已注入运行中上下文」——没注入的插话以排队消息形态出现
+        一次即可，留着卡片就是同一段话两现。"""
+        missed = [s for s in at.steers if not s.get("consumed")]
+        ids = {s.get("id") for s in missed if s.get("id")}
+        if ids:
+            at.blocks[:] = [b for b in at.blocks
+                            if not (isinstance(b, dict) and b.get("type") == "steer"
+                                    and b.get("id") in ids)]
+        for s in missed:
+            if s.get("id"):
+                self.publish(sid, "steer_retracted",
+                             {"turn_id": tid, "id": s["id"]}, tid)
+        return [s["text"] for s in missed]
+
     # ------------------------------------------------------------ 提交
     async def submit(self, sid: str, text: str, mode: str = "foreground",
                      attachments: list[dict] | None = None,
@@ -1476,6 +1495,12 @@ class Engine:
             exists = c.execute(
                 "SELECT id FROM messages WHERE session_id=? AND turn_id=? AND role='assistant'",
                 (sid, tid)).fetchone()
+        # 未消费插话（落在最后一轮之后）稍后按原话转发为排队消息——先把它们
+        # 的插话卡从本轮 blocks 摘掉并广播 steer_retracted：否则同一句话出现
+        # 两次（本轮插话卡 + 队列里的「转发处理」气泡），2026-12-04 生产报障
+        # 「重复回显」的第二根因。error/stopped 不转发（下方仅 done 回队），
+        # 卡片保留作为唯一痕迹。
+        missed = self._detach_missed_steers(sid, tid, at) if status == "done" else []
         content = "\n\n".join(t for t in at.texts if t.strip())
         # 报错 turn 兜底回显：引擎零输出即死（429 秒拒/引擎内部错）时若无占位
         # 消息，消息流会停在 user 消息上，UI 重拉与巡检 agent 都看不到失败原因
@@ -1592,7 +1617,6 @@ class Engine:
         # ---- 未消费插话回队列：steer 落在最后一轮 LLM 调用之后（来不及注入）
         # 的，按用户原话转为正常排队消息——插话不丢话，等同「更快进队列」
         if status == "done":
-            missed = [s["text"] for s in at.steers if not s.get("consumed")]
             for text in missed:
                 log.info("turn %s 插话未消费，回队列: %s", tid, text[:60])
                 try:
@@ -1795,16 +1819,14 @@ class Engine:
                         await sink.feed_raw(raw)
             finally:
                 tail.close()
-            # 未消费插话回队（与 _finish 的 missed-steer 同款语义）
-            for st in at.steers:
-                if not st.get("consumed"):
-                    log.info("中断 turn %s 插话未送达，回队列: %s",
-                             tid, st["text"][:60])
-                    try:
-                        await self.submit(
-                            sid, f"（运行中插话，转发处理）{st['text']}")
-                    except Exception:                      # noqa: BLE001
-                        log.exception("中断插话回队失败 sid=%s", sid)
+            # 未消费插话回队（与 _finish 的 missed-steer 同款语义；插话卡同步
+            # 摘除，防「插话卡 + 转发气泡」同文两现）
+            for text in self._detach_missed_steers(sid, tid, at):
+                log.info("中断 turn %s 插话未送达，回队列: %s", tid, text[:60])
+                try:
+                    await self.submit(sid, f"（运行中插话，转发处理）{text}")
+                except Exception:                          # noqa: BLE001
+                    log.exception("中断插话回队失败 sid=%s", sid)
             try:
                 steer_path.unlink(missing_ok=True)     # 回队完成清文件
             except OSError:

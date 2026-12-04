@@ -1107,14 +1107,19 @@ function rememberRetractedTurn(tid: number): void {
  *  本地已「加载更早」前插的段（id < 快照首条）不属快照管辖——原样保留
  *  拼接，防刷新路径把已加载历史截断回尾窗。所有同 sid 快照落地点统一
  *  走这里（再交 mergeServerMsgs 做乐观合并）。head 与快照 id 严格不交
- *  （< 快照首条），无重复；乐观消息恒在尾部，不受影响。 */
+ *  （< 快照首条），无重复。
+ *  head 只收服务端消息（id > 0）：乐观消息 id 是负数，`id < firstId` 恒真——
+ *  2026-12-04 生产报障「重复回显」根因：乐观消息被当「更早历史」拼进 head，
+ *  mergeServerMsgs 又按登记在尾部追加一份（或快照含服务端副本时清掉登记却
+ *  留下 head 那份）= 用户气泡持久双条，直到重进会话。乐观消息只归
+ *  mergeServerMsgs 管（登记在→尾部一份；服务端副本到→让位）。 */
 function applyServerWindow(sid: string, incoming: MessageInfo[],
                            turns?: TurnInfo[]): MessageInfo[] {
   const st = useStore.getState();
   if (st.currentSid !== sid || !st.messages.length || !incoming.length)
     return mergeServerMsgs(sid, incoming, turns);
   const firstId = incoming[0].id;
-  const head = st.messages.filter(m => m.id < firstId);
+  const head = st.messages.filter(m => m.id > 0 && m.id < firstId);
   return head.length
     ? mergeServerMsgs(sid, [...head, ...incoming], turns)
     : mergeServerMsgs(sid, incoming, turns);

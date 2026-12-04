@@ -156,6 +156,21 @@ async def test_steer_missed_requeued_as_turn(client, ws_root, loadn_engine):
     msgs = (await client.get(f"/api/sessions/{sid}")).json()["messages"]
     user_texts = [m["content"] for m in msgs if m["role"] == "user"]
     assert any("转去写周报" in t for t in user_texts)   # 原话成为新 turn 输入
+    # 12-04「重复回显」第二根因：原 turn 的插话卡必须随转发一并摘除——
+    # 否则同一段话「插话卡（本轮）+ 转发气泡（队列）」两现
+    orig = next(m for m in msgs if m["role"] == "assistant" and m["turn_id"] == tid)
+    blocks = json.loads(orig["blocks_json"] or "[]")
+    assert not any(b.get("type") == "steer" and "转去写周报" in (b.get("text") or "")
+                   for b in blocks), f"未消费插话卡残留在 blocks: {blocks}"
+    # live 端靠 steer_retracted 即时摘卡：事件须落在 turn_done 之前
+    from loadn_webui import db as db_mod
+    with db_mod.conn() as c:
+        rows = c.execute(
+            "SELECT type, data_json FROM session_events WHERE session_id=? AND turn_id=? "
+            "ORDER BY id", (sid, tid)).fetchall()
+    types_ = [r["type"] for r in rows]
+    assert "steer_retracted" in types_, types_
+    assert types_.index("steer_retracted") < types_.index("turn_done"), types_
 
 
 async def test_steer_no_running_turn_falls_back(client, ws_root):
