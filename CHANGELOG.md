@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.7.86] - 2026-12-04
+
 - **修复：前端「重复回显」两根因**（用户报障「前端回显还是偶发重复」）：
   - **用户气泡持久双条**——`applyServerWindow`（v0.7.50 历史分页）用
     `id < 快照首条` 取「更早的本地历史」，而乐观消息 id 是负数、恒满足：任何
@@ -20,6 +22,10 @@
     blocks 里的插话卡没摘（09-23 起 34 次，近期样本大多卡片与气泡并存）。修：
     转发前从 blocks 剔除未消费插话块并广播 `steer_retracted`（live 即时摘卡，
     回放只剩排队消息一份）；中断路径同款；error/stopped 不转发、卡片保留。
+- **测试：消息流竞态 harness 进仓**——`cd ui && npm run race-test` 一键跑 12 场景
+  （S1-S10 吞消息 + D1/D2 重复回显；真实 zustand store，rolldown 打包，逐场景
+  独立进程）。改 `sendMessage`/`mergeServerMsgs`/`applyServerWindow`/`resync`
+  必跑（CONTRIBUTING 已写）。
 
 ## [0.7.85] - 2026-12-02
 
