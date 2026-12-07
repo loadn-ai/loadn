@@ -11,6 +11,7 @@ gate 优先于模型判断、验收 channel 在 agent 权限边界外、「Done 
 """
 import asyncio
 import json
+import time
 
 import pytest_asyncio
 
@@ -165,14 +166,26 @@ async def test_auto_continue_prefix_on_verify_fail(client, eng):
         db_mod.kv_set(c, f"todos:{sid}", json.dumps(
             [{"subject": "推进任务", "status": "pending"}]))
     await client.post(f"/api/sessions/{sid}/messages", json={"text": "推进"})
-    await _wait_turn_done(sid, min_turns=2, timeout_s=30)   # 原 turn + 续跑 turn
-    with db_mod.conn() as c:
-        msgs = c.execute(
-            "SELECT content FROM messages WHERE session_id=? AND role='user'",
-            (sid,)).fetchall()
-    cont = [m["content"] for m in msgs if "自动续跑" in m["content"]]
-    assert cont and "平台验收未通过" in cont[0] and "false" in cont[0]
+    # 事件驱动等待续跑消息本身（而非按 turn 条数等）：_mk_session 的首条消息已是
+    # turn 1，`min_turns=2` 在原 turn 落 done 的瞬间即满足——而续跑 turn 要等
+    # _finish 稍后才 submit，轮询落进「状态已更新、续跑未入队」窗口就空手而归
+    # （CI 慢机窗口更宽：12-07 三轮两红，本地全绿）。按续跑消息出现与否判。
+    cont: list[str] = []
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 60:
+        with db_mod.conn() as c:
+            msgs = c.execute(
+                "SELECT content FROM messages WHERE session_id=? AND role='user'",
+                (sid,)).fetchall()
+        cont = [m["content"] for m in msgs if "自动续跑" in m["content"]]
+        if cont:
+            break
+        await asyncio.sleep(0.2)
+    assert cont, "60s 内未出现自动续跑消息"
+    assert "平台验收未通过" in cont[0] and "false" in cont[0]
     await client.patch(f"/api/sessions/{sid}", json={"auto_continue": False})
+    # 续跑 turn 跑完再收尾（auto_continue 已关，不会再链式续跑）
+    await _wait_turn_done(sid, min_turns=3, timeout_s=60)
 
 
 # ---------------------------------------------------------------- API 闸
