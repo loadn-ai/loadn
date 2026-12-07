@@ -31,6 +31,15 @@
   - 配置：`LOADN_MERMAID_CHROME` 指定浏览器可执行文件；`LOADN_MERMAID_PRERENDER=0`
     关闭预渲染（测试树默认关）。验证：单测 20 passed（含真渲染集成）+ 临时实例
     真实浏览器端到端 7/7（CSP/零脚本/零外链/零残留代码块/LRU 命中/预览同款）。
+  - **子进程加固**（首推 72e2cb7 的 CI `webui` job 被拖到 30 分钟超时杀、exit 143
+    ——runner 上有 node_modules+Chromium，真渲染集成用例真起了 Chrome）：①真渲染
+    集成用例改 `LOADN_MERMAID_REAL_RENDER=1` 显式 opt-in，CI 永不跑；②`_run_chrome`
+    只等 chrome 主进程退出、stdout 落临时文件（走管道要等所有持有写端的进程才见
+    EOF）；③Linux 渲染进程带 `PR_SET_PDEATHSIG`（服务进程死亡即被内核回收），经
+    极小 python 包装 execv 而非 `preexec_fn`（多线程进程 fork 后跑 ctypes 有死锁
+    风险）；④超时整组回收有对赌单测（假 chrome 赖着不退+派生同组子进程）；⑤连续
+    失败 3 次熔断 10 分钟，期间直接回退脚本路线（坏掉的渲染器不能拖垮分享路由）；
+    ⑥`--disable-dev-shm-usage`/`--disable-crash-reporter`/`--timeout` 兜底。
 
 ## [0.7.87] - 2026-12-07
 
