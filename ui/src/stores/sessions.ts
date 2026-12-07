@@ -95,6 +95,17 @@ export interface ArtifactInfo {
   turn_id?: number | null;
   agent_id?: string | null;
   agent_name?: string | null;
+  /** 用户置顶（rev24）：面板置顶区，列表排序优先 */
+  pinned?: number | boolean;
+  pinned_at?: string | null;
+}
+
+/** 产物排序与服务端 list_artifacts 同构：置顶优先（最近置顶在前）→ mtime 倒序 */
+function sortArtifacts(list: ArtifactInfo[]): ArtifactInfo[] {
+  return [...list].sort((a, b) =>
+    (Number(!!b.pinned) - Number(!!a.pinned))
+    || String(b.pinned_at ?? '').localeCompare(String(a.pinned_at ?? ''))
+    || ((b.mtime ?? 0) - (a.mtime ?? 0)));
 }
 
 export interface ToolEvent {
@@ -295,6 +306,7 @@ interface Store {
   uploadFile: (file: File) => Promise<Attachment>;
   stopTurn: (tid: number) => Promise<void>;
   retractTurn: (tid: number) => Promise<void>;
+  setArtifactPinned: (aid: number, pinned: boolean) => Promise<void>;
   /** 撤回未注入的插话（引擎下一轮 LLM 调用前有效；已注入 409） */
   retractSteer: (sid: string, steerId: string) => Promise<boolean>;
   deleteMessage: (mid: number) => Promise<void>;
@@ -924,6 +936,22 @@ export const useStore = create<Store>((set, get) => ({
     //    标志，按钮随 live 消失）；② SSE 掉线时 pollStopConfirmed 轮询
     // 兜底，查到 turn 终态即确认。确认前按钮保持禁用（loading 态）。
     void pollStopConfirmed(get, set, sid, tid);
+  },
+
+  async setArtifactPinned(aid, pinned) {
+    // 产物置顶/取消（rev24）：乐观更新（排序与服务端同构），失败回滚提示
+    const before = get().artifacts;
+    const now = new Date().toISOString();
+    set({ artifacts: sortArtifacts(get().artifacts.map(a => a.id === aid
+      ? { ...a, pinned: pinned ? 1 : 0, pinned_at: pinned ? now : null } : a)) });
+    try {
+      const d = await api<{ ok: boolean; artifact: ArtifactInfo }>(`/api/artifacts/${aid}`, {
+        method: 'PATCH', body: JSON.stringify({ pinned }) });
+      set({ artifacts: sortArtifacts(get().artifacts.map(a => a.id === aid ? { ...a, ...d.artifact } : a)) });
+    } catch (e) {
+      set({ artifacts: before });
+      toast(`置顶失败：${e instanceof Error ? e.message : e}`);
+    }
   },
 
   async retractTurn(tid) {

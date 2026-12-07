@@ -3,7 +3,7 @@ import { useStore } from '../stores/sessions';
 import type { ArtifactInfo, TurnInfo } from '../stores/sessions';
 import { api, withToken, MAX_UPLOAD_BYTES, fmtBytes } from '../api/client';
 import PropertiesPanel from './PropertiesPanel';
-import { Folder, FileDoc, ChevronDown, ChevronRight, Download } from './icons';
+import { Folder, FileDoc, ChevronDown, ChevronRight, Download, Pin } from './icons';
 import { toast } from '../stores/toasts';
 import { askConfirm } from '../stores/confirm';
 
@@ -193,8 +193,12 @@ function ArtifactsTab({ onOpenFile }: { onOpenFile: (path: string) => void }) {
   const turnSub = new Map(turns.map(t => [t.id, t.subtask_id ?? null]));
   const subOf = (a: (typeof artifacts)[number]) =>
     a.turn_id != null ? turnSub.get(a.turn_id) ?? null : null;
-  const attributed = artifacts.filter(a => a.agent_id);
-  const globals = artifacts.filter(a => !a.agent_id);
+  // 置顶区（rev24）：用户钉住的关键交付物单独置顶展示，不再混在分组里；
+  // 其余产物照旧分组
+  const pinnedArts = artifacts.filter(a => !!a.pinned);
+  const rest = artifacts.filter(a => !a.pinned);
+  const attributed = rest.filter(a => a.agent_id);
+  const globals = rest.filter(a => !a.agent_id);
   // 一级：子任务（有成员产物的才建组）
   const subGroups: { key: string; title: string; arts: typeof artifacts; writing: boolean }[] = [];
   for (const a of attributed) {
@@ -230,10 +234,16 @@ function ArtifactsTab({ onOpenFile }: { onOpenFile: (path: string) => void }) {
   const isWriting = (a: (typeof artifacts)[number]) =>
     !!runningTurn && a.turn_id === runningTurn && (a.mtime ?? 0) * 1000 >= startedAt - 2000;
   const artCard = (a: (typeof artifacts)[number], writing = false) => (
-    <div key={a.id} className={`artifact-card ${writing ? 'writing' : ''}`}>
+    <div key={a.id} className={`artifact-card ${writing ? 'writing' : ''} ${a.pinned ? 'pinned' : ''}`}>
       <div className="art-main">
         <span className={`kind k-${a.kind}`}>{a.kind}</span>
         <span className="art-title" title={a.path}>{a.title}</span>
+        <button className={`art-pin ${a.pinned ? 'on' : ''}`}
+                title={a.pinned ? '取消置顶' : '置顶：关键交付物钉到面板顶部'}
+                aria-pressed={!!a.pinned}
+                onClick={() => void useStore.getState().setArtifactPinned(a.id, !a.pinned)}>
+          <Pin size={13} />
+        </button>
         {writing
           ? <span className="writing-badge" title="本轮运行中产生/更新">写入中</span>
           : a.created_by === 'export'
@@ -265,6 +275,12 @@ function ArtifactsTab({ onOpenFile }: { onOpenFile: (path: string) => void }) {
           <Download size={13} /> 打包下载全部产物（zip）
         </a>
       </div>
+      {pinnedArts.length > 0 && (
+        <>
+          <div className="art-group-head art-pinned-head">置顶（{pinnedArts.length}）</div>
+          {pinnedArts.map(a => artCard(a, isWriting(a)))}
+        </>
+      )}
       {globals.length > 0 && (
         <>
           <div className="art-group-head">全局 Session 产物（{globals.length}）</div>

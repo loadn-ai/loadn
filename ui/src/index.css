@@ -598,6 +598,13 @@ button:focus-visible, .tab:focus-visible, .chip:focus-visible {
 .artifact-card:hover { box-shadow: var(--shadow-md); transform: translateY(-1px);
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
 .art-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.art-pin { margin-left: auto; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: var(--radius-xs); border: 1px solid transparent;
+  background: transparent; color: var(--text-dim); cursor: pointer; padding: 0; }
+.art-pin:hover { color: var(--text); background: var(--bg3); }
+.art-pin.on { color: var(--accent2); border-color: color-mix(in srgb, var(--accent2) 40%, transparent); }
+.artifact-card.pinned { border-color: color-mix(in srgb, var(--accent2) 35%, var(--border)); }
+.art-pinned-head { color: var(--accent2); }
 .art-title { font-size: var(--fs-lg); font-weight: 500; flex: 1; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 .kind { font-size: var(--fs-xs); padding: 2px 7px; border-radius: var(--radius-xs); background: var(--bg3);

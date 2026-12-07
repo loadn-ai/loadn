@@ -55,6 +55,7 @@ EXPECTED = [
     ("/api/approvals/consume", "post"),
     ("/api/approvals/{aid}", "get"),
     ("/api/approvals/{aid}/decide", "post"),
+    ("/api/artifacts/{aid}", "patch"),
     ("/api/artifacts/{aid}/download", "get"),
     ("/api/artifacts/{aid}/preview", "get"),
     ("/api/auth/login", "post"),

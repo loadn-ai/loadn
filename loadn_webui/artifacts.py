@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from . import db as db_mod
-from .util import get_logger, iso
+from .util import get_logger, iso, utcnow
 from .workspace import ws_of
 
 log = get_logger(__name__)
@@ -247,10 +247,31 @@ async def ensure_summaries(sid: str, limit: int = 8) -> int:
 
 
 def list_artifacts(sid: str) -> list[dict]:
+    """置顶优先（多个置顶按最近置顶在前），其余按 mtime 倒序。"""
     with db_mod.conn() as c:
         rows = c.execute(
-            "SELECT * FROM artifacts WHERE session_id=? ORDER BY mtime DESC", (sid,)).fetchall()
+            "SELECT * FROM artifacts WHERE session_id=? "
+            "ORDER BY pinned DESC, COALESCE(pinned_at,'') DESC, mtime DESC",
+            (sid,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_pinned(aid: int, pinned: bool) -> dict | None:
+    """用户置顶/取消置顶（rev24）。文件被删后行仍在（扫描只 upsert 不删）——
+    路由层按 id 查不到返 None 由调用方 404。重扫不改 pinned（upsert 只写
+    传入列）。"""
+    with db_mod.conn() as c:
+        row = c.execute("SELECT id FROM artifacts WHERE id=?", (aid,)).fetchone()
+        if row is None:
+            return None
+        # pinned_at 取微秒精度：同一秒内置顶多个也要「最近置顶在前」（iso() 秒级
+        # 精度会退回 mtime 兜底，顺序随重扫漂移）
+        c.execute(
+            "UPDATE artifacts SET pinned=?, pinned_at=?, updated_at=? WHERE id=?",
+            (1 if pinned else 0,
+             utcnow().isoformat(timespec="microseconds") if pinned else None,
+             iso(), aid))
+    return get_artifact(aid)
 
 
 def get_artifact(aid: int) -> dict | None:

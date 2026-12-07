@@ -255,3 +255,64 @@ def test_tree_skips_venv_and_pycache(aw):
     # 缓存失效后重算稳定
     art_mod.invalidate_tree("s1")
     assert len(art_mod.tree("s1")) == len(tree)
+
+
+# ---------------- 置顶（rev24） ----------------
+
+def test_pin_orders_first_and_survives_rescan(aw):
+    """>>> 对赌：置顶的产物排列表最前（多个置顶最近在前）；重扫不改 pinned；
+    取消置顶回到 mtime 序。"""
+    import os
+    _mk("s1", "a_old.md", "旧")
+    _mk("s1", "b_mid.md", "中")
+    _mk("s1", "c_new.md", "新")
+    for name, delta in (("a_old.md", -100), ("b_mid.md", -50), ("c_new.md", 0)):
+        p = ws_mod.PATHS["workspace"] / "s1" / "artifacts" / name
+        st = p.stat()
+        os.utime(p, (st.st_mtime + delta, st.st_mtime + delta))
+    art.scan_session("s1")
+    rows = art.list_artifacts("s1")
+    assert [r["path"] for r in rows] == ["artifacts/c_new.md", "artifacts/b_mid.md", "artifacts/a_old.md"]
+    oldest = next(r for r in rows if r["path"].endswith("a_old.md"))
+    mid = next(r for r in rows if r["path"].endswith("b_mid.md"))
+    # 置顶最旧的 → 跑到最前；再置顶 b（更晚）→ b 在 a 前
+    a = art.set_pinned(oldest["id"], True)
+    assert a["pinned"] == 1 and a["pinned_at"]
+    assert art.list_artifacts("s1")[0]["path"].endswith("a_old.md")
+    time.sleep(0.01)
+    art.set_pinned(mid["id"], True)
+    assert [r["path"].split("/")[-1] for r in art.list_artifacts("s1")] == \
+        ["b_mid.md", "a_old.md", "c_new.md"]
+    # 重扫（文件内容变了）不丢置顶
+    _mk("s1", "a_old.md", "旧 产物 v2")
+    art.scan_session("s1")
+    again = art.list_artifacts("s1")
+    assert again[1]["pinned"] == 1 and again[1]["path"].endswith("a_old.md")
+    # 取消置顶：回到 mtime 序；pinned_at 清空
+    b = art.set_pinned(mid["id"], False)
+    assert b["pinned"] == 0 and b["pinned_at"] is None
+    assert art.set_pinned(999999, True) is None
+
+
+async def test_pin_route(client, ws_root):
+    """>>> 对赌：PATCH /api/artifacts/{aid} {pinned} 置顶/取消；列表置顶优先；
+    非布尔 400；不存在 404。"""
+    r = await client.post("/api/sessions", json={"title": "置顶"})
+    sid = r.json()["session"]["id"]
+    d = ws_root / sid / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "x.md").write_text("x")
+    (d / "y.md").write_text("y")
+    r = await client.get(f"/api/sessions/{sid}/artifacts")
+    arts = r.json()["artifacts"]
+    last = arts[-1]
+    r = await client.patch(f"/api/artifacts/{last['id']}", json={"pinned": True})
+    assert r.status_code == 200 and r.json()["artifact"]["pinned"] == 1
+    r = await client.get(f"/api/sessions/{sid}/artifacts")
+    assert r.json()["artifacts"][0]["id"] == last["id"]
+    assert (await client.patch(f"/api/artifacts/{last['id']}", json={"pinned": 1})).status_code == 400
+    assert (await client.patch("/api/artifacts/999999", json={"pinned": True})).status_code == 404
+    r = await client.patch(f"/api/artifacts/{last['id']}", json={"pinned": False})
+    assert r.json()["artifact"]["pinned"] == 0
+    r = await client.get(f"/api/sessions/{sid}/artifacts")
+    assert r.json()["artifacts"][0]["id"] != last["id"] or len(r.json()["artifacts"]) == 1

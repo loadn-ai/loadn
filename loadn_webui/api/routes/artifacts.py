@@ -17,6 +17,18 @@ def get_artifacts(sid: str):
     _get_session_or_404(sid)
     art.scan_session(sid)
     return {"artifacts": art.list_artifacts(sid)}
+@router.patch("/artifacts/{aid}")
+def patch_artifact(aid: int, body: dict):
+    """产物置顶/取消置顶：{pinned: true|false}（用户在面板上把关键交付物钉到
+    顶部，中间产物不再淹没它们；重扫不改 pinned）。"""
+    if "pinned" not in body or not isinstance(body.get("pinned"), bool):
+        raise HTTPException(400, "pinned 必须是布尔")
+    a = art.set_pinned(aid, bool(body["pinned"]))
+    if a is None:
+        raise HTTPException(404, "产物不存在")
+    return {"ok": True, "artifact": a}
+
+
 @router.post("/sessions/{sid}/share")
 def post_share(sid: str, body: dict):
     """铸造产物分享链接（幂等）：{path: artifacts/xxx} → {url, token}。"""

@@ -45,7 +45,8 @@ from .config import PATHS
 # rev22：规划模式：sessions.plan_mode（执行前规划确认——新任务先进 plan 轮产出
 # 结构化计划，用户批准后才投执行 turn；off=0/on=1，auto 启发式留字段位）
 #        turns.verify_json（每 turn 验收结果/完成声明预检标记）
-SCHEMA_REV = 23
+# rev24：产物置顶：artifacts.pinned / pinned_at（用户把关键交付物钉到面板顶部）
+SCHEMA_REV = 24
 from .util import iso
 
 # PERF-1：已完成 executescript+_migrate 的库路径（进程内短路，见 conn()）
@@ -126,6 +127,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
   turn_id INTEGER,                  -- 归属 turn（agent_files 轨迹合并；NULL=未知）
   agent_id TEXT,                    -- 归属子代理（sub_N；NULL=主代理/全局产物）
   agent_name TEXT,                  -- 子代理人名（引擎取名；NULL 同上）
+  pinned INTEGER DEFAULT 0,         -- 用户置顶（rev24）：面板置顶区，列表排序优先
+  pinned_at TEXT,                   -- 置顶时刻（多个置顶按最近置顶在前）
   created_at TEXT, updated_at TEXT
 );
 
@@ -481,6 +484,13 @@ def _migrate(c: sqlite3.Connection) -> None:
                      ("agent_name", "TEXT")):
         if col not in acols:
             c.execute(f"ALTER TABLE artifacts ADD COLUMN {col} {ddl}")
+
+    # rev24（产物置顶）：artifacts.pinned / pinned_at（旧库补列；新表走 SCHEMA）
+    acols = {r["name"] for r in c.execute("PRAGMA table_info(artifacts)")}
+    if "pinned" not in acols:
+        c.execute("ALTER TABLE artifacts ADD COLUMN pinned INTEGER DEFAULT 0")
+    if "pinned_at" not in acols:
+        c.execute("ALTER TABLE artifacts ADD COLUMN pinned_at TEXT")
 
     # rev10（会话内子任务）：turns.subtask_id 打标列（subtasks 表走 SCHEMA 建表）
     tcols = {r["name"] for r in c.execute("PRAGMA table_info(turns)")}
