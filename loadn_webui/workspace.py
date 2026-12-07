@@ -659,6 +659,7 @@ def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | No
                 c, id=sid, title=title, profile=prof.name,
                 claude_session_id=str(uuid.uuid4()), session_fresh=1,
                 workspace=str(ws), project_id=project_id,
+                plan_mode=CONFIG.plan.default_mode,     # rev25：所有建会话入口默认同档
                 skills_json=json.dumps(
                     skills if skills is not None else json.loads(proj["skills_json"] or "[]"),
                     ensure_ascii=False),
@@ -674,6 +675,7 @@ def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | No
         db_mod.create_session(
             c, id=sid, title=title, profile=prof.name, claude_session_id=str(uuid.uuid4()),
             session_fresh=1, workspace=str(ws),
+            plan_mode=CONFIG.plan.default_mode,         # rev25：Web/调度/webhook/渠道入口统一
             skills_json=json.dumps(skill_names, ensure_ascii=False),
             mcp_json=json.dumps(session_mcp or {}, ensure_ascii=False))
     return sid, ws

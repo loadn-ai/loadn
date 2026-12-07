@@ -66,7 +66,9 @@ async def create_session(body: dict):
         if body.get("mcp") is None:
             mcp = None
     sid, ws = ws_mod.create_session(title, prof, skills, mcp, project_id=project_id)
-    if _pm:
+    if "plan_mode" in body:
+        # 显式给了就写（含 0=关）：create_session 汇聚点已落 CONFIG.plan.default_mode
+        # （v0.7.88 默认自动规划），旧写法 `if _pm:` 会把显式的 0 吞成默认档
         with db_mod.conn() as c:
             db_mod.update_session(c, sid, touch=False, plan_mode=_pm)
     if category_id is not None:

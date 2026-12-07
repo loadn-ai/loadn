@@ -60,8 +60,9 @@ README 跟随 `main`——[Unreleased](CHANGELOG.md#unreleased) 下的条目尚�
 
 ![规划模式：agent 完成只读探索后给出结构化计划卡——目标/步骤/涉及文件/风险/待确认问题——等待批准或放弃](docs/assets/plan-mode.png)
 
-复杂或高风险的任务值得在动手前先对齐。新会话默认开「自动」档（可在
-会话头 📋 **规划** 切换：关 / 自动 / 一律），任务够复杂即以*规划轮*运行：
+复杂或高风险的任务值得在动手前先对齐。默认「自动」档（v0.7.88 起会话头的
+规划按钮已去掉——默认自动规划；档位仍可经 API / 配置 `plan.default_mode` 设置），
+任务够复杂即以*规划轮*运行：
 agent **只读**探索工作区（不写、不改、不删——由平台强制，不靠自觉），
 最终产出结构化计划卡——目标、编号步骤、涉及文件/资源、风险与对策、以及
 抛回给你的待确认问题。
@@ -154,7 +155,8 @@ agent **只读**探索工作区（不写、不改、不删——由平台强制�
 
 - **验收门** —— 每会话最多 5 条 verify 命令，在属性面板配置（agent 不可
   见），每个完成的 turn 之后在独立进程组里运行；退出码即裁决，以徽章挂在
-  该 turn 上。自动续跑（会话内按需开启）读取这一裁决：验收门未过，下一次
+  该 turn 上。自动续跑（会话内按需开启；v0.7.88 起每轮由轻量模型读回复判断
+  是否继续）读取这一裁决：验收门未过，下一次
   续跑就得先说「先修验收」；零写入的 turn 光说一句「做完了」会被标记。
 - **唤醒的目标契约** —— 定时任务带目标与成功标准；每次唤醒提示词以目标
   对账开场，而不是重播历史叙述。回复以【等待用户裁决】开头的，该会话的
@@ -361,7 +363,7 @@ asyncio.run(main())
 |---|---|
 | 引擎阈值、预算与限制 | `loadn/constants.py` |
 | 权限规则 | 项目内 `.loadn/settings.json`（deny/allow、`Bash:git push*` 模式；旧 `.agent/` 路径仍生效）；模式：`default` / `acceptEdits` / `plan` / `bypassPermissions` |
-| 规划模式 | 会话级 📋 开关（新会话默认「自动」；全局默认见配置 `plan.default_mode`）——见[规划模式](#规划模式只读规划人来裁决) |
+| 规划模式 | 默认自动（v0.7.88 起无按钮；档位经 API / 配置 `plan.default_mode`）——见[规划模式](#规划模式只读规划人来裁决) |
 | Hooks（Pre/PostToolUse、Stop、Session*） | `.loadn/settings.json` 的 `hooks` 键——外部命令、stdin JSON、exit 2 阻断 |
 | MCP 服务器 | 项目内 `.mcp.json`（stdio 与带 OAuth 的 streamable HTTP） |
 | 技能 | `.agents/skills/`（agentskills.io 标准，最高优先）/ `.claude/skills/` / `.loadn/skills/` / `$LOADN_HOME/skills`——进系统提示索引，正文经 `Skill` 工具按需加载 |

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 from fastapi import APIRouter, HTTPException
 
@@ -12,24 +11,6 @@ from ... import workspace as ws_mod
 from ...engine import ENGINE
 
 router = APIRouter(prefix="/api")
-
-# 「继续」类催促（v0.7.59 contlike 计数；AC-2 放宽）：开头匹配+短消息——
-# v0.7.59 全匹配光杆（继续|接着…）过窄，生产实证 6bfa 用户「继续啊，自动
-# 续跑」不计入、contlike 恒 0、v0.7.59 兜底（≥2 接管）够不着。现口径：以
-# 继续/接着类词开头或含「续跑」字样，且总长 ≤24 字（超长=任务内容非催促）。
-# 误计代价有限：仅未完成清单的续跑会话消费该计数（投一轮建清单引导）。
-_CONTLIKE_RE = re.compile(
-    r"^(继续|接着|请继续|继续吧|继续啊|继续干|接着干|继续执行|come on|continue|go\s*on|keep\s*going)",
-    re.IGNORECASE)
-_CONTLIKE_HINT_RE = re.compile(r"(自动)?续跑")
-_CONTLIKE_MAX = 24
-
-
-def _is_contlike(text: str) -> bool:
-    """短催促判定：续跑信号断供时用户「以行动声明任务未完」的依据。"""
-    t = (text or "").strip()
-    return len(t) <= _CONTLIKE_MAX and bool(
-        _CONTLIKE_RE.match(t) or _CONTLIKE_HINT_RE.search(t))
 
 from ._common import _get_session_or_404, _validate_attachments
 
@@ -82,17 +63,8 @@ async def post_message(sid: str, body: dict):
                                       skills_json=json.dumps(list(prof.skills),
                                                              ensure_ascii=False))
                 ws_mod.rerender(sid, prof_name=prof.name, skills=list(prof.skills))
-    # 「继续」类短消息连发计数（v0.7.59）：todo 信号断供时的接管依据——
-    # 用户连续 ≥2 次发裸「继续」=以行动声明任务未完（生产实证 0253 会话：
-    # 清单被模型全标 completed 清掉后十几轮零 todo 汇报，用户被迫人工
-    # 续跑）。非「继续」类消息=意图断开清零。写入在 submit 前——submit
-    # 尾部炸（如 turn 落库异常）不致丢失意图计数。
-    with db_mod.conn() as c:
-        if _is_contlike(text):
-            n = int(db_mod.kv_get(c, f"contlike:{sid}") or 0) + 1
-            db_mod.kv_set(c, f"contlike:{sid}", str(n))
-        else:
-            db_mod.kv_del(c, f"contlike:{sid}")
+    # （v0.7.59 的「继续」类短消息连发计数 contlike 已随 v0.7.88 退役：续跑
+    # 判定主体换成轻量模型读回复，不再需要用户「以行动声明任务未完」）
     # 反问闭环（GC-3）：用户答复到达 → 恢复因【等待用户裁决】暂停的定时
     # 唤醒（只动 kv 记账那批，用户手动暂停的不动）。用户的这条消息就是
     # 裁决本身，恢复后下一轮唤醒带着新指示继续。
@@ -104,7 +76,9 @@ async def post_message(sid: str, body: dict):
         raise HTTPException(403, str(e))
     with db_mod.conn() as c:
         # 自动续跑计数清零（rev18）：手动消息=用户重新接管，连续续跑链断开
+        # （v0.7.88：连同「上一轮回复」对比快照一起清——用户给了新指示）
         db_mod.kv_del(c, f"autocont:{sid}")
+        db_mod.kv_del(c, f"autocont_prev:{sid}")
         turn = db_mod.to_dict(db_mod.get_turn(c, tid))
     return {"turn": turn, "await_resumed": await_resumed}
 @router.post("/turns/{tid}/stop")

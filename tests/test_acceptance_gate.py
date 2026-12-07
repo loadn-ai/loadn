@@ -157,8 +157,17 @@ async def test_claim_noop_marks_and_tool_writes_exempt(client, eng):
 
 
 # ---------------------------------------------------------------- AV-3 续跑联动
-async def test_auto_continue_prefix_on_verify_fail(client, eng):
-    """验收失败 + 自动续跑：续跑指令先带「先修复验收」——防虚假完成循环。"""
+async def test_auto_continue_prefix_on_verify_fail(client, eng, monkeypatch):
+    """验收失败 + 自动续跑：续跑指令先带「先修复验收」——防虚假完成循环。
+    v0.7.88 起判定主体是轻量模型（此处打桩恒继续）：验收结果作为证据传给
+    判定器，续跑消息仍带修复前缀。"""
+    from loadn_webui.integrations import autocont
+    calls: list[dict] = []
+
+    async def _go(**kw):
+        calls.append(kw)
+        return autocont.Verdict(True, "回复只做了部分", "修完验收再推进")
+    monkeypatch.setattr(autocont, "judge", _go)
     sid = await _mk_session(client)
     await client.patch(f"/api/sessions/{sid}", json={
         "auto_continue": True, "verify_cmd": ["false"]})
@@ -183,6 +192,7 @@ async def test_auto_continue_prefix_on_verify_fail(client, eng):
         await asyncio.sleep(0.2)
     assert cont, "60s 内未出现自动续跑消息"
     assert "平台验收未通过" in cont[0] and "false" in cont[0]
+    assert calls and "未通过" in calls[0]["verify_note"] and calls[0]["pending"] == ["推进任务"]
     await client.patch(f"/api/sessions/{sid}", json={"auto_continue": False})
     # 续跑 turn 跑完再收尾（auto_continue 已关，不会再链式续跑）
     await _wait_turn_done(sid, min_turns=3, timeout_s=60)

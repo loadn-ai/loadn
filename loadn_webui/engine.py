@@ -863,16 +863,19 @@ class Engine:
             except (ValueError, TypeError, KeyError):
                 pass
 
-        # 自动续跑信号源（AC-1）：续跑判据=清单未完成项，模型不建清单则链
-        # 断供（生产实证 6bfa 会话三 turn 零 TodoWrite，用户开续跑后仍被迫
-        # 逐轮手动催「继续」）。开启续跑的会话每 turn 尾部轻量提醒——建清单
-        # +随进度更新，平台方能接力。~90 字成本可忽略。
+        # 自动续跑提示（AC-1；v0.7.88 判定主体换轻量模型后改写）：平台在每轮
+        # 结束后读回复判断是否需要 agent 自行继续。开启续跑的会话每 turn 尾部
+        # 轻量提醒——多步骤任务建清单并随进度更新（未完成项是判定证据之一）；
+        # 等用户确认/批准/选择时明确写出（否则平台可能判为未完成而继续）；
+        # 完成时给出明确的最终交付（不要以「接下来将…」收尾）。~130 字可忽略。
         if sess["auto_continue"]:
-            prompt = (prompt + "\n\n---\n[平台提示·自动续跑已开启] 本任务将持续"
-                      "自动推进直到完成：请先用 TodoWrite 建立任务清单"
-                      "（多步骤任务必须建），每完成一项立即把对应项更新为 "
-                      "completed——平台以清单未完成项为自动续跑的接力依据，"
-                      "没有清单续跑无法接续；清单全 completed 即自然收束。")
+            prompt = (prompt + "\n\n---\n[平台提示·自动续跑已开启] 平台在每轮结束"
+                      "后用轻量模型读你的回复，判断任务是否需要你自行继续：回复"
+                      "表明任务未完成、且不需要用户介入，就会自动续跑。因此：①多步"
+                      "骤任务用 TodoWrite 建立清单并随进度更新（未完成项是判定依据"
+                      "之一）；②需要用户确认、批准、选择或补充材料时，在回复末尾明"
+                      "确写出你在等待什么；③任务完成时给出明确的最终交付与结论，"
+                      "不要以「接下来将…」收尾。")
 
         resume = bool(sess["session_fresh"] == 0)
         claude_sid = sess["claude_session_id"]
@@ -1342,24 +1345,76 @@ class Engine:
                      "规划，已证伪的路线（state.json falsified_routes）不再重走。")
         return "\n\n".join(parts)
 
-    async def _maybe_auto_continue(self, sid: str, at: ActiveTurn,
-                                   verify: dict | None = None) -> None:
-        """自动续跑（rev18）：turn done 且 todos 未完成 → 自动投「继续」开新 turn。
+    # 平台投递的「用户」消息前缀（自动续跑/插话转发/审批码注回）——取任务原文
+    # 给续跑判定器时排除：它们不是用户当前任务
+    _PLATFORM_USER_PREFIXES = ("【自动续跑", "（运行中插话", "【平台通知")
 
-        只对显式开启的会话生效（sessions.auto_continue=1，默认关）。判定口径=
-        本 turn 维护的最新 todos 快照（TodoWrite 全量覆盖 / TaskCreate·TaskUpdate
-        增量）；**本 turn 未动清单时回落 kv todos:{sid} 持久快照**（v0.7.56：
-        清单常是早前 turn 建的，续跑 turn 模型不重发 TodoWrite——at.todos
-        空会误判「无未完成」，生产实证 20261026_0253 会话首续即断）。未完成 =
-        status 不在 completed/cancelled。连续续跑计数（kv autocont:{sid}）达
-        上限即停；用户手动发消息清零重新计（post_message）。上下文轮换场景
-        天然兼容：rotate 在收尾前段已把 claude_session_id 换新+pending_anchor
-        暂存，续跑消息落在新引擎 session 且注入 anchor 摘要——任务上下文
-        无缝衔接。
+    def _last_user_task(self, c, sid: str) -> tuple[int, str]:
+        """最近一条真人用户消息（id, 文本）——续跑判定器读的「当前任务」。"""
+        for m in reversed(db_mod.list_messages_tail(c, sid, 20)):
+            if m["role"] != "user":
+                continue
+            text = m["content"] or ""
+            if text.startswith(self._PLATFORM_USER_PREFIXES):
+                continue
+            return int(m["id"]), text
+        return 0, ""
+
+    @staticmethod
+    def _verify_note(verify: dict | None) -> str:
+        """平台验收结果 → 给判定器的一句话。"""
+        if not verify:
+            return "无"
+        if verify.get("verdict") == "fail":
+            fails = [i["cmd"] for i in verify.get("items", []) if i.get("rc") != 0]
+            total = len(verify.get("items", [])) or 1
+            return f"未通过（{len(fails)}/{total} 条命令失败：{' ; '.join(fails[:2])}）"
+        if verify.get("claim_noop"):
+            return "自述完成但预检未发现任何产物变更（claim_noop）"
+        return "通过"
+
+    @staticmethod
+    def _verify_prefix(verify: dict | None) -> str:
+        """AV 联动：上轮验收失败/空转完成声明 → 续跑指令先带修复要求
+        （防「验收失败但续跑照旧推进」的虚假完成循环）。"""
+        if verify and verify.get("verdict") == "fail":
+            fails = [i["cmd"] for i in verify.get("items", [])
+                     if i.get("rc") != 0]
+            total = len(verify.get("items", [])) or 1
+            return (f"⚠️ 上一轮平台验收未通过（{len(fails)}/{total} 条命令失败："
+                    + "; ".join(fails[:2]) + "）。先修复验收再推进。\n")
+        if verify and verify.get("claim_noop"):
+            return ("⚠️ 上一轮自述完成但预检未发现任何产物变更（claim_noop）。"
+                    "先核实交付物真实存在与内容质量，再继续推进。\n")
+        return ""
+
+    async def _maybe_auto_continue(self, sid: str, at: ActiveTurn,
+                                   verify: dict | None = None,
+                                   content: str = "") -> None:
+        """自动续跑（rev18 开关；v0.7.88 判定主体换轻量模型）：turn done 后由
+        小模型读本轮回复判断「agent 是否应当自行继续」，判继续才投续跑消息。
+
+        旧形式（清单规则循环：todos 未完成项>0 就续 / 用户连催「继续」≥2 次
+        接管）的两个病：模型把清单全标 completed 后任务没完也断；清单挂着未
+        完成项时，哪怕回复在等用户确认/批准也照续——每轮一句「继续执行任务
+        清单」直到上限。现在清单未完成项只是交给判定器的证据之一。
+
+        硬护栏只有**否决权**：开关关 / 连续计数达 AUTO_CONT_MAX / 回复为空 /
+        判定模型未配置、超时、输出不合规 / 判定期间用户已手动发消息（接管）
+        ——一律停（宁可让用户说「继续」，不让平台烧钱空转）。计数
+        kv autocont:{sid}；手动发消息清零重新计（post_message）。
+        上下文轮换场景兼容同旧：rotate 已把 claude_session_id 换新 +
+        pending_anchor 暂存，续跑消息落在新引擎 session 并注入 anchor 摘要。
         """
+        from .integrations import autocont
         with db_mod.conn() as c:
             sess = db_mod.get_session(c, sid)
             if not sess or not sess["auto_continue"]:
+                return
+            n = int(db_mod.kv_get(c, f"autocont:{sid}") or 0)
+            if n >= AUTO_CONT_MAX:
+                log.info("自动续跑达上限 %s 次，停（sid=%s；手动发消息清零重新计）",
+                         AUTO_CONT_MAX, sid)
                 return
             todos = list(at.todos)
             if not todos:            # 跨 turn：回落持久快照（_todos_persist 维护）
@@ -1369,57 +1424,50 @@ class Engine:
                         todos = json.loads(raw)
                     except ValueError:
                         todos = []
-            pending = [t for t in todos
-                       if str(t.get("status")) not in ("completed", "cancelled")]
-            contlike = int(db_mod.kv_get(c, f"contlike:{sid}") or 0)
-            if not pending:
-                # v0.7.59：无清单证据但用户连发 ≥2 次裸「继续」——用户以行动
-                # 声明任务未完（todo 信号断供的常见形态：模型把清单全标
-                # completed 后不再汇报）。接管续跑并引导重建清单恢复信号。
-                # AC-3 降阈：清单信号从未建立（todos_ever 标记不存在——生产
-                # 实证 6bfa 会话 agent 三 turn 零 TodoWrite，续跑开了等于没
-                # 开）时用户催 1 次即投建清单引导轮，不必等第二次；建过清单
-                # （含已全完成，todos_ever 在）维持 ≥2 阈值防误续。
-                never_listed = db_mod.kv_get(c, f"todos_ever:{sid}") is None
-                if contlike < 2 and not (never_listed and contlike >= 1):
-                    return
-            n = int(db_mod.kv_get(c, f"autocont:{sid}") or 0)
+            last_uid, task = self._last_user_task(c, sid)
+            prev_raw = db_mod.kv_get(c, f"autocont_prev:{sid}") or ""
+        prev_reply = ""
+        if prev_raw:
+            try:
+                prev_reply = str(json.loads(prev_raw).get("reply") or "")
+            except ValueError:
+                prev_reply = ""
+        if not (content or "").strip():
+            return                   # 空回复轮（纯工具/值守）：没有可判定的文本
+        if autocont.is_verbatim_repeat(content, prev_reply):
+            # 确定性护栏（零模型成本）：续跑后 agent 原样重发上一轮回复=零进展。
+            # 端到端实证（2026-12-07）：fake 引擎每轮同一句，模型第 2 轮仍判
+            # 「剩余未完成需继续」、第 3 轮才认出重复——逐字相同不必花这次调用
+            log.info("自动续跑判定：停（sid=%s，本轮回复与上一轮续跑后逐字相同=无进展）", sid)
+            return
+        pending = [str(t.get("subject", "?")) for t in todos
+                   if str(t.get("status")) not in ("completed", "cancelled")]
+        verdict = await autocont.judge(
+            task=task, reply=content, pending=pending,
+            verify_note=self._verify_note(verify), n=n, max_n=AUTO_CONT_MAX,
+            prev_reply=prev_reply)        # 上一轮续跑后的回复：判「重复=无进展」
+        if not verdict.cont:
+            log.info("自动续跑判定：停（sid=%s，已续 %s/%s）%s", sid, n,
+                     AUTO_CONT_MAX, verdict.reason)
+            return
+        with db_mod.conn() as c:
+            uid_now, _ = self._last_user_task(c, sid)
+            if uid_now != last_uid:
+                log.info("自动续跑判定期间用户已发消息，用户接管不续（sid=%s）", sid)
+                return
+            n = int(db_mod.kv_get(c, f"autocont:{sid}") or 0)   # 期间可能被清零
             if n >= AUTO_CONT_MAX:
-                log.info("自动续跑达上限 %s 次，停（sid=%s；手动发消息清零重新计）",
-                         AUTO_CONT_MAX, sid)
                 return
             db_mod.kv_set(c, f"autocont:{sid}", str(n + 1))
-        # AV 联动：上轮验收失败/空转完成声明 → 续跑指令先带修复要求
-        # （防「验收失败但续跑照旧推进清单」的虚假完成循环）
-        prefix = ""
-        if verify and verify.get("verdict") == "fail":
-            fails = [i["cmd"] for i in verify.get("items", [])
-                     if i.get("rc") != 0]
-            total = len(verify.get("items", [])) or 1
-            prefix = (f"⚠️ 上一轮平台验收未通过（{len(fails)}/{total} 条命令失败："
-                      + "; ".join(fails[:2]) + "）。先修复验收再推进清单。\n")
-        elif verify and verify.get("claim_noop"):
-            prefix = ("⚠️ 上一轮自述完成但预检未发现任何产物变更（claim_noop）。"
-                      "先核实交付物真实存在与内容质量，再继续推进。\n")
-        if pending:
-            names = "、".join(f"「{str(t.get('subject', '?'))[:30]}」" for t in pending[:5])
-            more = f" 等 {len(pending)} 项" if len(pending) > 5 else ""
-            log.info("自动续跑 %s/%s（sid=%s，剩 %s 项）", n + 1, AUTO_CONT_MAX,
-                     sid, len(pending))
-            await self.submit(
-                sid,
-                f"{prefix}【自动续跑 {n + 1}/{AUTO_CONT_MAX}】继续执行任务清单——剩余 "
-                f"{len(pending)} 项未完成：{names}{more}。请继续按清单推进，"
-                f"完成一项更新一项状态，直到全部完成后收束输出。")
-        else:
-            log.info("自动续跑 %s/%s（sid=%s，无清单证据；用户「继续」类催促 x%s 接管）",
-                     n + 1, AUTO_CONT_MAX, sid, contlike)
-            await self.submit(
-                sid,
-                f"{prefix}【自动续跑 {n + 1}/{AUTO_CONT_MAX}】继续推进当前任务（用户已"
-                f"{contlike} 次催促继续）。请继续执行；若任务还有多个步骤，"
-                f"先用 TodoWrite 列出剩余步骤清单再逐项推进（此后每轮完成即"
-                f"自动续跑，无需用户催促），直到全部完成后收束输出。")
+            # 本轮回复留给下一次判定对比（重复同样的计划/盘点而无新产出=停）
+            db_mod.kv_set(c, f"autocont_prev:{sid}", json.dumps(
+                {"reply": content[-1200:]}, ensure_ascii=False))
+        log.info("自动续跑 %s/%s（sid=%s）判定：%s", n + 1, AUTO_CONT_MAX, sid,
+                 verdict.reason)
+        reason = f"（判定：{verdict.reason}）" if verdict.reason else ""
+        await self.submit(
+            sid, f"{self._verify_prefix(verify)}"
+                 f"【自动续跑 {n + 1}/{AUTO_CONT_MAX}】{reason}{verdict.next}")
 
     async def _finish(self, sid: str, tid: int, at: ActiveTurn, sess, res, anchor: str) -> None:
         at.closing = True     # 三轮修：收尾中拒新 steer（见 steer_if_running）
@@ -1632,13 +1680,15 @@ class Engine:
             except Exception:                              # noqa: BLE001
                 log.info("steer 文件清理失败（无碍）sid=%s", sid)
 
-            # ---- 自动续跑（rev18）：todo 未完成 → 自动投递「继续」开新 turn。
-            # 复杂任务清单式推进，免去用户逐条手动「继续」。只对显式开启的
-            # 会话生效（sessions.auto_continue，默认关）；连续续跑计数（kv
-            # autocont:{sid}）达上限即停——用户手动发消息清零（post_message）。
+            # ---- 自动续跑（rev18 开关；v0.7.88 轻量模型判定）：turn done 后
+            # 读本轮回复判断 agent 是否应当自行继续，判继续才投「继续」。
+            # 只对显式开启的会话生效（sessions.auto_continue，默认关）；
+            # 连续续跑计数（kv autocont:{sid}）达上限即停——用户手动发
+            # 消息清零（post_message）。
             # 熔断态 submit 抛 PermissionError 静默停（kill switch 语义优先）。
             try:
-                await self._maybe_auto_continue(sid, at, verify=verify_result)
+                await self._maybe_auto_continue(
+                    sid, at, verify=verify_result, content=content or "")
             except Exception:                              # noqa: BLE001
                 log.exception("自动续跑判定失败（无碍收尾）sid=%s", sid)
 

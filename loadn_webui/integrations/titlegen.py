@@ -31,22 +31,34 @@ def _sanitize(raw: str) -> str:
     return t[:_MAX_TITLE]
 
 
-async def _chat(system: str, user: str, max_tokens: int = 64) -> str:
-    """单轮 chat/completions；异常上抛由调用方决定降级。"""
+def available() -> bool:
+    """轻量模型通道是否可用（已启用且配了 key）。"""
+    cfg = CONFIG.titlegen
+    return bool(cfg.enabled and cfg.api_key and cfg.api_base and cfg.model)
+
+
+async def chat(system: str, user: str, *, max_tokens: int = 64,
+               timeout: float = 20, temperature: float = 0.3) -> str:
+    """轻量模型单轮 chat/completions（火山方舟 OpenAI 兼容）——标题生成与
+    自动续跑判定共用的通道；异常上抛由调用方决定降级。"""
     import httpx
     cfg = CONFIG.titlegen
     base = cfg.api_base.rstrip("/")
     base = base.removesuffix("/chat/completions")
-    async with httpx.AsyncClient(timeout=20) as cl:
+    async with httpx.AsyncClient(timeout=timeout) as cl:
         r = await cl.post(f"{base}/chat/completions",
                           headers={"Authorization": f"Bearer {cfg.api_key}"},
                           json={"model": cfg.model, "max_tokens": max_tokens,
-                                "temperature": 0.3,
+                                "temperature": temperature,
                                 "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]})
         r.raise_for_status()
         data = r.json()
         return str((data.get("choices") or [{}])[0].get("message", {}).get("content") or "")
+
+
+async def _chat(system: str, user: str, max_tokens: int = 64) -> str:
+    return await chat(system, user, max_tokens=max_tokens)
 
 
 async def generate_title(text: str) -> str | None:

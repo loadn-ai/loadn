@@ -61,9 +61,10 @@ Semantic Versioning; breaking changes are announced in
 
 ![Plan Mode: the agent finished a read-only exploration and presents a structured plan card — goal, steps, files, risks, open questions — awaiting approve / abort](docs/assets/plan-mode.png)
 
-Complex or risky tasks benefit from an alignment step before any edit. New
-sessions default to "auto" (off / auto / always via the 📋 **plan** button
-in the session header); tasks complex enough run as a *plan turn*: the agent
+Complex or risky tasks benefit from an alignment step before any edit. The
+default is "auto" (the 📋 plan button in the session header was removed in
+v0.7.88 — planning is on by default; the mode is still settable via the API /
+`plan.default_mode`); tasks complex enough run as a *plan turn*: the agent
 explores the workspace **read-only** (no writes, no edits, no deletions —
 enforced by the platform, not by trust) and finishes with a structured plan
 card — goal,
@@ -173,7 +174,8 @@ compaction.
 - **Acceptance gate** — up to five verify commands per session, configured in
   the properties panel (invisible to the agent), run after every turn that
   completes, in a separate process group; the exit code is the verdict and is
-  shown as a badge on the turn. Auto-continue (opt-in per session) reads it:
+  shown as a badge on the turn. Auto-continue (opt-in per session; since v0.7.88
+  a light model reads each reply to decide whether to continue) reads it:
   a failed gate makes the next continuation say "fix acceptance first", and a
   bare "done" claim from a turn with zero writes is flagged.
 - **Goal contract for wake-ups** — scheduled jobs carry a goal and success
@@ -393,7 +395,7 @@ spawn `loadn` instead:
 |---|---|
 | Engine thresholds, budgets, and limits | `loadn/constants.py` |
 | Permission rules | `.loadn/settings.json` in the project (deny/allow, `Bash:git push*` patterns; the legacy `.agent/` path is still honored); modes: `default` / `acceptEdits` / `plan` / `bypassPermissions` |
-| Plan Mode | Session-level 📋 switch (new sessions default to "auto"; the global default is `plan.default_mode`) — see [Plan Mode](#plan-mode--read-only-planning-human-adjudication) |
+| Plan Mode | On by default ("auto"; the session-header button was removed in v0.7.88 — the mode is settable via the API / `plan.default_mode`) — see [Plan Mode](#plan-mode--read-only-planning-human-adjudication) |
 | Hooks (Pre/PostToolUse, Stop, Session*) | `hooks` key of `.loadn/settings.json` — external commands, stdin JSON, exit code 2 blocks |
 | MCP servers | `.mcp.json` in the project (stdio and streamable HTTP with OAuth) |
 | Skills | `.agents/skills/` (agentskills.io standard, highest priority) / `.claude/skills/` / `.loadn/skills/` / `$LOADN_HOME/skills` — indexed in the system prompt, body loaded on demand via the `Skill` tool |

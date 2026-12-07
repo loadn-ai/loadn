@@ -32,9 +32,17 @@ plan:
   default_mode: 2        # 0=关 | 1=一律先规划 | 2=自动（任务形态值得规划才进规划轮）
 ```
 
-- 只作用于**新建会话**（`POST /api/sessions` 未显式带 `plan_mode` 时的初值）；存量会话不动，会话头部的 📋 按钮可随时切档。
+- 作用于**所有建会话入口**（Web / 调度 / webhook / 渠道都走 `workspace.create_session` 汇聚点，v0.7.88 未发版 main 起显式写入）；`POST /api/sessions` 的 `body.plan_mode` 可显式覆盖（含 `0`）。
 - 2026-11-23 起默认 `2`（自动）：反转 rev22 的「默认关」——生产 289 个会话里 287 个从未开启，规划能力等于不存在。「沦为批准机器」的顾虑由自动档的判定精度与计划卡上的放弃/打回来化解，而不是默认不规划。
+- **2026-12-07（v0.7.88 未发版，main）：会话头部的 📋 规划按钮已去掉**——用户拍板「规划按钮去掉，默认就应该是自动规划」。档位仍可经 `PATCH /api/sessions/{sid} {plan_mode}` / 建会话 `body.plan_mode` / 本配置键设置；存量 `plan_mode=0`（关）由 DB rev25 一次性归 2（生产当日 305 个会话，kv `plan_mode_rev25` 保证只跑一次）。
 - 定时唤醒、审批码注回等**平台通知不参与规划判定**（`submit(no_plan=True)`），值守/巡检类会话不会被规划轮劫持。
+
+## 自动续跑（会话开关，非 config.yaml 键）
+
+- 会话级开关 `sessions.auto_continue`（会话头 ⟳ 按钮 / `PATCH /api/sessions/{sid} {"auto_continue": 1}`），默认关；手动发消息即清零连续计数。
+- **判定主体=轻量模型**（2026-12-07，v0.7.88 未发版，main）：每轮回复结束后，`integrations/autocont.py` 读「用户任务 + 本轮回复尾部 + 上一轮续跑后的回复 + 清单未完成项 + 平台验收结果 + 已续次数」输出 `{continue, reason, next}`——判继续才投续跑消息（带判定理由与 next 指令）。模型通道复用 `titlegen`（火山方舟 OpenAI 兼容，同一个 `model` / `api_key`）；实测 1.4–4.8s/轮（doubao-seed mini，2026-12-07）。替换的是 rev18 的清单规则循环（todos 未完成就续 / 用户连催「继续」≥2 次接管）。
+- 硬护栏只有**否决权**：连续上限 25（`engine.AUTO_CONT_MAX`）、空回复不判、判定期间用户发消息即接管、模型未配置/超时/输出不合规即停（宁可让用户说「继续」）。
+- 环境变量 `LOADN_PROVIDER=fake` 的测试树不访问网络：判定器一律打桩（`monkeypatch autocont.judge`）。
 
 ## security 段（安全平面全量键）
 

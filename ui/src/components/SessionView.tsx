@@ -115,26 +115,14 @@ export default function SessionView({ onMenu }: { onMenu: () => void }) {
           <button
             className={`btn ghost ${s.auto_continue ? 'on' : ''}`}
             title={s.auto_continue
-              ? '自动续跑已开：turn 完成后若任务清单未完成，自动投「继续」接力推进（连续上限 25 次；你发任意消息即接管，随时可停/可关）'
-              : '开启自动续跑：turn 完成后任务清单未完时自动继续，直到清单完成（连续上限 25 次防失控）'}
+              ? '自动续跑已开：每轮回复结束后由轻量模型读回复判断「任务是否还需要 agent 自行继续」，判继续才接力（回复在等你确认/批准/选择时会停）；连续上限 25 次，你发任意消息即接管，随时可停/可关'
+              : '开启自动续跑：每轮回复后由轻量模型判断是否需要继续（已完成/在等你确认则停），直到任务完成（连续上限 25 次防失控）'}
             onClick={() => void useStore.getState().patchSession(
               s.id, { auto_continue: s.auto_continue ? 0 : 1 })}>
             ⟳ 自动续跑{s.auto_continue ? '·开' : ''}
           </button>
-          {/* 规划模式三态（rev23）：0=关 → 2=自动（复杂任务先规划，轻量直接执行）
-              → 1=开（新任务一律先规划）循环；自动为推荐默认档 */}
-          <button
-            className={`btn ghost ${s.plan_mode ? 'on' : ''}`}
-            title={s.plan_mode === 1
-              ? '规划模式·开：新任务一律先进规划轮（agent 只读盘点、产出实施计划），你在计划卡上批准后才真正执行；对计划提意见=直接发消息；再点关闭'
-              : s.plan_mode === 2
-                ? '规划模式·自动：平台自动判断——复杂任务（多步骤/多交付物/长描述）先进规划轮，寒暄与轻量指令直接执行；点击切到「开」（一律规划）'
-                : '开启规划模式（点击首选「自动」档：复杂任务先出计划待批准，批准后按步骤执行；再点切「开」=一律规划）'}
-            onClick={() => void useStore.getState().patchSession(
-              // 0 → 2(自动) → 1(开) → 0：自动档放在第一位（推荐路径）
-              s.id, { plan_mode: s.plan_mode === 0 ? 2 : s.plan_mode === 2 ? 1 : 0 })}>
-            📋 规划{s.plan_mode === 2 ? '·自动' : s.plan_mode === 1 ? '·开' : ''}
-          </button>
+          {/* 规划模式按钮已去掉（v0.7.88）：默认自动规划——复杂任务先进规划轮，
+              轻量任务直接执行；档位仍可经 API/CLI（plan_mode / plan.default_mode）设置 */}
           <span className="usage" title="累计 tokens / 成本">
             {fmtTokens(s.usage?.total)} tok · ${(s.usage?.cost_usd ?? 0).toFixed(2)}
           </span>

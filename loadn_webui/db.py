@@ -46,7 +46,10 @@ from .config import PATHS
 # 结构化计划，用户批准后才投执行 turn；off=0/on=1，auto 启发式留字段位）
 #        turns.verify_json（每 turn 验收结果/完成声明预检标记）
 # rev24：产物置顶：artifacts.pinned / pinned_at（用户把关键交付物钉到面板顶部）
-SCHEMA_REV = 24
+# rev25：规划默认自动——UI 的规划按钮去掉（2026-12-07 用户：「规划按钮去掉，默认
+#        就应该是自动规划」），存量 plan_mode=0（关）一次性归 2（自动；kv 标记
+#        plan_mode_rev25 保证只跑一次，之后经 API/CLI 显式设 0 的不再被改写）
+SCHEMA_REV = 25
 from .util import iso
 
 # PERF-1：已完成 executescript+_migrate 的库路径（进程内短路，见 conn()）
@@ -57,7 +60,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   size_bytes INTEGER,                    -- BD-3：workspace 占用缓存（后台/惰性重算）
   size_checked_at TEXT,                  -- BD-3：最近一次占用统计时刻（iso）
   auto_continue INTEGER DEFAULT 0,       -- 自动续跑（rev18：1=todo 未完自动续 turn）
-  plan_mode INTEGER DEFAULT 0,           -- 执行前规划（rev22：1=新任务先出计划待批准）
+  plan_mode INTEGER DEFAULT 2,           -- 规划模式（rev22；rev25 默认 2=自动：0=关 1=一律先规划）
   verify_cmd TEXT,                       -- 平台验收命令（AV：JSON 数组 ≤5 条，用户持有 agent 不可写）
   id TEXT PRIMARY KEY,              -- 形如 20260902_1430-a1b2
   title TEXT,
@@ -511,7 +514,15 @@ def _migrate(c: sqlite3.Connection) -> None:
     # rev22（规划模式）：sessions.plan_mode 开关列（旧库补列；新表走 SCHEMA）
     scols = {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}
     if "plan_mode" not in scols:
-        c.execute("ALTER TABLE sessions ADD COLUMN plan_mode INTEGER DEFAULT 0")
+        c.execute("ALTER TABLE sessions ADD COLUMN plan_mode INTEGER DEFAULT 2")
+
+    # rev25（规划默认自动）：存量 plan_mode=0（关）归 2（自动）——UI 规划按钮
+    # 已去掉，「关」档对用户不再可达，留着只会让存量会话永远不规划（生产
+    # 2026-12-07：305 个会话 plan_mode=0）。一次性：kv 标记，之后经 API/CLI
+    # 显式设 0 的会话不再被改写（_migrate 每个进程首连都会跑）。
+    if kv_get(c, "plan_mode_rev25") is None:
+        c.execute("UPDATE sessions SET plan_mode=2 WHERE plan_mode=0 OR plan_mode IS NULL")
+        kv_set(c, "plan_mode_rev25", "1")
 
     # rev21（验收 gate）：sessions.verify_cmd + turns.verify_json——真源在 DB、
     # agent 工作区不可写（验收 channel 在 agent 权限边界外，防自检）
