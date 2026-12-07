@@ -22,19 +22,24 @@ budget`` 让异步链跑完才 dump。加固：chrome 自带沙箱保持开启�
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape, parser
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- 上限与开关
 MAX_BLOCKS = 60            # 每文档最多预渲染块数（超出整体不预渲染）
@@ -42,18 +47,40 @@ MAX_SRC_CHARS = 20_000     # 单块源码上限（超大图交渲染超时兜底
 RENDER_TIMEOUT_S = 30      # chrome 子进程 wall 超时
 _VIRTUAL_BUDGET_MS = 20_000
 _CACHE_MAX = 512
+_FAIL_STREAK_MAX = 3       # 连续失败这么多次 → 熔断
+_FAIL_COOLDOWN_S = 600     # 熔断时长：期间直接回退脚本路线，不再起子进程
 
 _lock = threading.Lock()
 _cache: OrderedDict[str, str | None] = OrderedDict()   # sha1(src) → svg | None(语法错)
 _gate = threading.BoundedSemaphore(2)                  # 同时最多 2 个 chrome
 _found: dict[str, str | None] = {}                     # 探测缓存
+_fuse: dict[str, float] = {"streak": 0, "until": 0.0}  # 熔断器（渲染器连续失败）
 
 
 def _reset_cache() -> None:
-    """测试用：清探测与结果缓存（monkeypatch 环境变量/候选后重新探测）。"""
+    """测试用：清探测/结果缓存与熔断器（monkeypatch 环境变量/候选后重新探测）。"""
     with _lock:
         _cache.clear()
         _found.clear()
+        _fuse["streak"], _fuse["until"] = 0, 0.0
+
+
+def _fuse_open() -> bool:
+    """熔断器是否放行（冷却期内的每个请求都白等一次子进程超时——生产上
+    chrome 一坏就会这样拖垮分享路由，连续失败后直接回退）。"""
+    return time.monotonic() >= _fuse["until"]
+
+
+def _note_render(ok: bool) -> None:
+    with _lock:
+        if ok:
+            _fuse["streak"] = 0
+            return
+        _fuse["streak"] += 1
+        if _fuse["streak"] >= _FAIL_STREAK_MAX:
+            _fuse["until"] = time.monotonic() + _FAIL_COOLDOWN_S
+            log.warning("mermaid 预渲染连续失败 %s 次，熔断 %ss（期间回退脚本路线）",
+                        _fuse["streak"], _FAIL_COOLDOWN_S)
 
 
 def find_chrome() -> str | None:
@@ -372,8 +399,41 @@ def _dump_results(dom: str) -> list[str | None]:
     return [res.get(i) or None for i in range(n)]
 
 
+# Linux 经极小 python 包装启动（父进程=服务进程 fork 出的子进程，单线程）：
+# PR_SET_PDEATHSIG=1 → 父进程（服务）死亡时内核自动 SIGKILL 渲染进程（防泄漏）；
+# 随后 execv 换成 chrome（pid 不变 → 仍是本进程组首进程，killpg 可整组回收）。
+# 不用 preexec_fn：服务是多线程进程，fork 后在子进程里跑 ctypes 有死锁风险。
+_WRAP = ("import ctypes, signal, sys\n"
+         "ctypes.CDLL(None).prctl(1, signal.SIGKILL)\n"
+         "os = __import__('os')\n"
+         "os.execv(sys.argv[1], [sys.argv[1]] + sys.argv[2:])\n")
+
+
+def _spawn(cmd: list[str], stdout) -> subprocess.Popen:
+    argv = [sys.executable, "-c", _WRAP, *cmd] if sys.platform.startswith("linux") else cmd
+    return subprocess.Popen(argv, stdout=stdout, stderr=subprocess.DEVNULL,
+                            start_new_session=True)   # 新进程组：首进程 pid = 组 id
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """整组回收（仅超时路径调用）：chrome 的 renderer/gpu 子进程同组。"""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except Exception:                              # noqa: BLE001
+            pass
+
+
 def _run_chrome(sources: Sequence[str]) -> list[str | None]:
-    """起一个 headless chrome 渲染全部块；任一环节失败抛异常（调用方回退）。"""
+    """起一个 headless chrome 渲染全部块；任一环节失败抛异常（调用方回退）。
+
+    stdout 落临时文件、只等 chrome 主进程退出：走管道要读到 EOF，而 EOF 取决于
+    所有持有写端的进程——chrome 派生的脱离进程（crashpad 等）会让 communicate
+    永远等不到（CI webui job 被拖到超时的形态），等主进程则不受影响。"""
     chrome, lib = find_chrome(), find_lib()
     if not chrome or lib is None:
         raise RuntimeError("mermaid 预渲染不可用：缺少浏览器或 mermaid.min.js")
@@ -388,20 +448,25 @@ def _run_chrome(sources: Sequence[str]) -> list[str | None]:
                "--no-default-browser-check", "--disable-extensions",
                "--disable-background-networking", "--disable-sync",
                "--disable-component-update", "--disable-default-apps",
+               "--disable-dev-shm-usage",          # /dev/shm 小的容器里 chrome 会崩
+               "--disable-crash-reporter", "--disable-breakpad", "--noerrdialogs",
                "--host-resolver-rules=MAP * ~NOTFOUND",
                f"--user-data-dir={td}/ud", "--window-size=1280,900",
-               f"--virtual-time-budget={_VIRTUAL_BUDGET_MS}", "--dump-dom",
-               page.as_uri()]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, start_new_session=True)
-        try:
-            dom, _ = proc.communicate(timeout=RENDER_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)     # 整组回收（renderer/gpu 子进程）
-            proc.wait()
-            raise TimeoutError("mermaid 预渲染超时") from None
-        if proc.returncode != 0 or 'data-done="1"' not in dom:
-            raise RuntimeError(f"mermaid 预渲染失败：exit={proc.returncode}")
+               f"--virtual-time-budget={_VIRTUAL_BUDGET_MS}",
+               f"--timeout={_VIRTUAL_BUDGET_MS + 5000}",   # chrome 自身兜底：到点自行退出
+               "--dump-dom", page.as_uri()]
+        dom_path = Path(td) / "dom.html"
+        with open(dom_path, "wb") as out:
+            proc = _spawn(cmd, out)
+            try:
+                rc = proc.wait(timeout=RENDER_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)         # 仅超时路径整组回收（正常退出不再碰 pid：
+                proc.wait()               #  组 id 可能已被回收复用）
+                raise TimeoutError("mermaid 预渲染超时") from None
+        dom = dom_path.read_text(encoding="utf-8", errors="replace")
+        if rc != 0 or 'data-done="1"' not in dom:
+            raise RuntimeError(f"mermaid 预渲染失败：exit={rc}")
         got = _dump_results(dom)
         if len(got) < len(sources):
             raise RuntimeError("mermaid 预渲染结果不完整")
@@ -429,14 +494,19 @@ def render(sources: Sequence[str]) -> tuple[list[str | None], bool]:
                 todo[i] = sources[i]
     if not todo:
         return res, True
+    if not _fuse_open():
+        return res, False                 # 渲染器熔断中：不再起子进程，直接回退
     if not _gate.acquire(blocking=False):
         return res, False                 # 已有 2 个 chrome 在跑：不排队，直接回退
     try:
         got = _run_chrome(list(todo.values()))
-    except Exception:
+    except Exception as exc:                              # noqa: BLE001
+        _note_render(False)
+        log.info("mermaid 预渲染失败（回退脚本路线）：%s", exc)
         return res, False
     finally:
         _gate.release()
+    _note_render(True)
     with _lock:
         for (i, _), svg in zip(todo.items(), got):
             clean = None

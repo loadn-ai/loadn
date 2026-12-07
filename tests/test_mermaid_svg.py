@@ -1,6 +1,10 @@
 """mermaid 服务端预渲染（v0.7.88）：块提取 / SVG 白名单 / convert 内嵌 /
-分享页 CSP 收紧 / 渲染器不可用回退；真渲染集成用例（有 Chrome 才跑）。"""
+分享页 CSP 收紧 / 渲染器不可用回退 / 熔断 / 超时整组回收；真渲染集成用例
+需显式 LOADN_MERMAID_REAL_RENDER=1（本机手动跑，CI 不跑）。"""
 from __future__ import annotations
+
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -208,19 +212,75 @@ async def test_share_md_boot_fallback_keeps_script_csp(client, monkeypatch):
         CONFIG.share.base_url = old_base
 
 
-# ---------------------------------------------------------------- 真渲染
+# ---------------------------------------------------------------- 熔断/超时回收
+def test_render_fuse_after_consecutive_failures(monkeypatch):
+    """渲染器连续失败 → 熔断期内不再起子进程（每个请求都白等一次超时会拖垮
+    分享路由）；冷却后放行；成功一次清零连击。"""
+    mermaid_svg._reset_cache()
+    calls: list[int] = []
+
+    def boom(sources):
+        calls.append(1)
+        raise RuntimeError("chrome 坏了")
+    monkeypatch.setattr(mermaid_svg, "_run_chrome", boom)
+    for i in range(3):
+        assert mermaid_svg.render([f"graph TD; A{i}-->B"]) == ([None], False)
+    assert len(calls) == 3 and not mermaid_svg._fuse_open()
+    assert mermaid_svg.render(["graph TD; Z-->Y"]) == ([None], False)   # 熔断：不起子进程
+    assert len(calls) == 3
+    monkeypatch.setattr(mermaid_svg.time, "monotonic",
+                        lambda: mermaid_svg._fuse["until"] + 1)          # 冷却过后
+    assert mermaid_svg._fuse_open()
+    mermaid_svg._reset_cache()
+    mermaid_svg._note_render(False)
+    mermaid_svg._note_render(False)
+    assert mermaid_svg._fuse["streak"] == 2 and mermaid_svg._fuse_open()
+    mermaid_svg._note_render(True)                                         # 成功清零连击
+    assert mermaid_svg._fuse["streak"] == 0 and mermaid_svg._fuse_open()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="进程组回收/PDEATHSIG 是 Linux 语义")
+def test_run_chrome_timeout_kills_whole_group(tmp_path, monkeypatch):
+    """假 chrome 赖着不退 + 派生同组子进程：到点整组回收，不留孤儿。"""
+    import time
+    mermaid_svg._reset_cache()
+    pidfile = tmp_path / "pid"
+    fake = tmp_path / "fake-chrome"
+    fake.write_text("#!/bin/sh\necho $$ > '" + str(pidfile) + "'\n"
+                    "sleep 300 &\nsleep 300\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("LOADN_MERMAID_CHROME", str(fake))
+    monkeypatch.setattr(mermaid_svg, "find_lib", lambda: fake)   # 库文件只要求存在
+    monkeypatch.setattr(mermaid_svg, "RENDER_TIMEOUT_S", 2)
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        mermaid_svg._run_chrome([GOOD])
+    assert time.monotonic() - t0 < 10
+    pid = int(pidfile.read_text().strip())
+    time.sleep(1.0)
+    alive = Path(f"/proc/{pid}").exists()
+    assert not alive, f"假 chrome 主进程 {pid} 仍存活（整组回收失效）"
+    mermaid_svg._reset_cache()
+
+
+# ---------------------------------------------------------------- 真渲染（显式 opt-in：
+# LOADN_MERMAID_REAL_RENDER=1，本机手动跑；CI 永不跑——webui job 有 node_modules+
+# Chromium，真起 Chrome 会把整个 job 拖到超时（72e2cb7 实证 30 分钟被杀））
 def _real_renderer():
     import os
     from pathlib import Path
 
     from loadn_webui.config import CODE_ROOT
+    if os.environ.get("LOADN_MERMAID_REAL_RENDER", "") != "1":
+        return False
     has_lib = ((CODE_ROOT / "ui" / "node_modules" / "mermaid" / "dist" / "mermaid.min.js").is_file()
                or (Path(mermaid_svg.__file__).parent / "static" / "mermaid.min.js").is_file())
     chrome = os.environ.get("LOADN_MERMAID_CHROME") or mermaid_svg.find_chrome()
     return bool(has_lib and chrome)
 
 
-@pytest.mark.skipif(not _real_renderer(), reason="无 Chrome/mermaid.min.js（CI 无 node_modules）")
+@pytest.mark.skipif(not _real_renderer(),
+                    reason="未设 LOADN_MERMAID_REAL_RENDER=1 或无 Chrome/mermaid.min.js（CI 不跑）")
 def test_real_headless_render(monkeypatch):
     monkeypatch.setenv("LOADN_MERMAID_PRERENDER", "1")
     mermaid_svg._reset_cache()
