@@ -5,6 +5,33 @@
 
 ## [Unreleased]
 
+- **修复：分享/预览/导出 html 的 mermaid 图不渲染**（用户报障「分享导出的 md 和
+  html，对 mermaid 没有渲染」）。此前分享页出图靠客户端：`mmd-boot.js` 动态加载
+  mermaid（npmmirror CDN 优先/站内回退），前提是浏览器肯在 `CSP: sandbox` 里跑
+  脚本、`'self'` 命中、CDN/站内脚本可达——任一环节因内核/网络/策略而异就只剩
+  代码块（html 产物分享页 CSP 禁脚本更是永远不渲染）。桌面 headless Chromium 下
+  三条路径都能出图、复现不出用户现场，故不再赌客户端：
+  - **服务端预渲染**（`exporter/mermaid_svg.py`）：系统 Chrome/Chromium headless
+    一次性把全部 ```mermaid 块渲染成 SVG（`--dump-dom` + 虚拟时间预算），经 SVG
+    白名单重建（标签/属性白名单、事件属性全剥、href 仅 #片段、CSS 去 @import 与
+    非 # 的 url()）后内嵌——分享页/预览/`convert_file` 导出的 html **零脚本、零
+    外链、任何内核直接出图**（禁用 JavaScript 的浏览器实测 7/7 可见）。实测 7 图
+    文档首开 1.4–2.2s、进程内 LRU 命中 0.14–0.4s；同时最多 2 个渲染子进程，抢不到
+    不排队直接回退。加固：chrome 自带沙箱保持开启、`--host-resolver-rules` 整页
+    断网、独立进程组超时整组回收、单文档 ≤60 块/单块 ≤2 万字符。
+  - **CSP 收紧**：零脚本的分享页响应头从 `sandbox allow-scripts; script-src …`
+    改为纯 `sandbox`；仅渲染器不可用（未装 Chrome/Chromium 的安装）回退 boot
+    脚本路线时沿用旧 CSP。语法错块保留代码块（脚本路线同义）。
+  - 回退路线 `mmd-boot.js` 加固：CDN 失败立即回退站内、2.5s 未到并发补站内，
+    先到先用（弱网下不再长时间停在代码块）。
+  - 顺手修 `_sanitize_html` 两处「解封」缺陷：`convert_charrefs` 还原后的文本原样
+    写回，`&lt;script&gt;` 字面量会被还原成真标签（分享页靠 CSP 二层兜住、预览
+    iframe 无 CSP 会执行）；属性值未转义，单引号包裹的 `"` 可提前闭合属性——现
+    均转义输出。
+  - 配置：`LOADN_MERMAID_CHROME` 指定浏览器可执行文件；`LOADN_MERMAID_PRERENDER=0`
+    关闭预渲染（测试树默认关）。验证：单测 20 passed（含真渲染集成）+ 临时实例
+    真实浏览器端到端 7/7（CSP/零脚本/零外链/零残留代码块/LRU 命中/预览同款）。
+
 ## [0.7.87] - 2026-12-07
 
 - **新增：产物置顶**（用户需求「很多中间产物并不需要，希望把某个产物置顶」）：

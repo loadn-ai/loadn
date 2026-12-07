@@ -39,6 +39,10 @@ _HOME = Path(tempfile.mkdtemp(prefix="loadn_webui_test_home_"))
 # 测试树禁服务端调度循环（fire_once 类 flaky 的根因——服务端 20s 扫描
 # 与测试 tick 的竞态；测试全部显式 tick）
 os.environ.setdefault("LOADN_TEST_NO_SCHEDULER", "1")
+# mermaid 服务端预渲染（v0.7.88）测试树默认关：CI runner 上系统 Chrome 在
+# 容器里多半起不来（每次白等一次子进程），单测走注入的假渲染器；真渲染由
+# tests/test_mermaid_svg.py 显式开启（无 Chrome 则 skip）。
+os.environ.setdefault("LOADN_MERMAID_PRERENDER", "0")
 for _name in ("profiles", "prompts"):
     _src = REPO / _name
     if _src.exists():

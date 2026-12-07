@@ -109,6 +109,8 @@ github.com / arxiv.org / 2captcha.com / opencode.ai / llm-gw.internal 等
 | `LOADN_CLAUDE_BIN` | claude CLI 路径覆盖 |
 | `LOADN_STEER_FILE` | 运行中插话队列文件（宿主写入，引擎轮询） |
 | `LOADN_API_BASE` | `loadn-web` CLI 访问本机 API 的基址（缺省 `http://127.0.0.1:<server.port>`；CLI 侧审批/kill-all 等命令用） |
+| `LOADN_MERMAID_CHROME` | mermaid 服务端预渲染用的浏览器可执行文件（未发版，main）；缺省在 PATH 与常见安装路径找 Chrome/Chromium/Edge，找不到即回退客户端脚本路线 |
+| `LOADN_MERMAID_PRERENDER` | `0`/`off` 关闭 mermaid 服务端预渲染（测试树默认关）；缺省开 |
 
 ## 会话级参数覆盖（params）
 

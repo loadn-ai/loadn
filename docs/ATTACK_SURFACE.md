@@ -8,7 +8,7 @@
 | # | 面 | 暴露 | 默认防线 | 残余风险（诚实） |
 |---|---|---|---|---|
 | 1 | Web API（127.0.0.1:8792） | 本机进程/反代 | token 强制（14 天宽限）+常量时间比较；Host 白名单；管理面 X-Loadn-Admin；SSE ticket；CSRF 免疫（自定义头） | 宽限期内无凭证放行（14 天自 var/server_token mtime/首次生成起算，人配 server.token 则立即 enforce——`loadn_webui/config.py` resolve_runtime_token；W6.5 作者机到期日 2026-10-06 已过，各实例各自计时，2026-11-29 核对）；?token= 兼容通道在日志/历史留痕 |
-| 2 | /share/<token> 公开只读 | 公网（VPS 反代） | 80-bit URL token+CSP sandbox+nosniff | URL 即凭证（设计取舍，攻击面清单如实披露） |
+| 2 | /share/<token> 公开只读 | 公网（VPS 反代） | 80-bit URL token+CSP sandbox+nosniff；md 页零脚本时 CSP 为纯 `sandbox`（未发版，main：mermaid 服务端预渲染内嵌 SVG；渲染器不可用回退脚本路线才带 allow-scripts，2026-12-07 核对） | URL 即凭证（设计取舍，攻击面清单如实披露） |
 | 3 | 执行面文件系统 | 引擎进程 | bwrap 全引擎（usr/etc ro+workspace rw+档案单会话+敏感路径物理不挂；claude/opencode 各自运行时+档案矩阵） | /tmp 与系统临时区可写（误删兜底=快照回滚） |
 | 4 | 执行面网络 | 引擎进程 | **unshare-net 物理断网**+唯一出口 unix socket 代理（uds 桥）；CONNECT 按 SNI/明文按 Host 判定+全量审计 | 沙箱内 socat 桥为单点（进程级；die-with-parent 同灭）；DNS 由代理侧解析（沙箱内无 DNS 泄露面） |
 | 5 | 引擎 LLM 凭证 | —— | **虚拟网关域 llm-gw.internal**：引擎只持 dummy token，真凭证由代理控制域注入转发；沙箱零挂载 settings.json（挂载面全扫零命中） | —（已关闭） |

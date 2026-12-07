@@ -70,11 +70,15 @@ def _serve(token: str) -> Response:
         # 加固：sandbox（opaque origin，触达不了任何同源资源）+ allow-scripts
         # （渲染需要）+ script-src 'self'（只放行站内 /assets 两个 JS——
         # 产物内容即使消毒遗漏也无法内联执行；exporter 消毒为第一层）。
-        html = md_to_html.convert(p.read_text(errors="replace"), title=p.stem,
-                                  mermaid=True)
+        # v0.7.88：mermaid 服务端预渲染内嵌 SVG 后页面零脚本 → CSP 收紧为
+        # 纯 sandbox（禁脚本；出图不再取决于客户端 CSP/CDN/内核）。仅当
+        # 渲染器不可用回退 boot 脚本路线时才沿用 allow-scripts 那组。
+        html, has_script = md_to_html.convert_ex(
+            p.read_text(errors="replace"), title=p.stem, mermaid=True)
+        csp = ("sandbox allow-scripts; script-src 'self' https://registry.npmmirror.com"
+               if has_script else "sandbox")
         return Response(content=html, media_type="text/html; charset=utf-8",
-                        headers={**headers, "Content-Security-Policy":
-                                 "sandbox allow-scripts; script-src 'self' https://registry.npmmirror.com"})
+                        headers={**headers, "Content-Security-Policy": csp})
     if kind == "html":
         # sandbox：允许渲染样式，禁脚本/表单——防产物里的脚本跑在分享域源上
         return Response(content=p.read_bytes(), media_type="text/html; charset=utf-8",

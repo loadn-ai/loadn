@@ -58,7 +58,9 @@ loadn_webui/    平台（FastAPI）
   integrations/ 外部能力域包：resources（OCR/VLM/搜索等端点）/notify（运维
                 通知）/channels（Telegram 双向渠道）/pricing/share/titlegen/
                 skillhub/skill_zh/mcp_admin/browser_mcp/codemode_mcp/lsp_host/subtask
-  exporter/     产物导出（md → html / docx）
+  exporter/     产物导出（md → html / docx）；mermaid_svg = ```mermaid 块服务端
+                headless Chrome 预渲染成 SVG 内嵌（未发版，main；渲染器不可用
+                回退 mmd-boot.js 客户端路线）
   engine.py     turn 生命周期：spawn/消费/记账/中断恢复/收养 + 平台验收 gate
                 （_run_verify）+ 自动续跑（_maybe_auto_continue）
   scheduler.py  定时唤醒：目标对账式提示词/【等待用户裁决】自动暂停/值守兜底

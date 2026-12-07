@@ -9,6 +9,12 @@ W5.3（v1.1 §14-12：T4 升级——原管线零消毒）：产物内容不可�
 2. HTML 白名单消毒（标准库 html.parser）：script/style/iframe/object 全剥、
    on* 事件属性全剥、href/src 仅放行 http(s)/data:image/# 相对——
    md 里混入的任意 raw HTML 不得直达输出（A4 用例锁定）。
+
+mermaid（v0.7.88）：```mermaid 块优先服务端预渲染成 SVG 内嵌（零 JS、
+零外链，见 mermaid_svg 模块）——分享页/预览/导出的 html 任何内核都直接
+出图。渲染器不可用（无 Chrome/Chromium 的安装）回退 v0.7.65–68 的客户端
+路线：按需引 mmd-boot.js 动态加载 mermaid。convert_ex() 返回 (html, has_script)
+供分享路由据此收紧 CSP（零脚本页不再给 allow-scripts）。
 """
 from __future__ import annotations
 
@@ -67,6 +73,9 @@ img { max-width: 100%; border-radius: 6px; }
 hr { border: none; border-top: 1px solid #e1e4e8; margin: 2.2em 0; }
 ul,ol { padding-left: 1.6em; } li { margin: .35em 0; }
 @media print { body { padding: 12mm; max-width: none; } }
+/* mermaid 图（v0.7.88 服务端预渲染内嵌；boot 脚本回退路线同用此容器） */
+.mmd-box { margin: 1.2em 0; overflow-x: auto; }
+.mmd-box svg { max-width: 100%; height: auto; }
 """
 
 _EXTENSIONS = ["tables", "fenced_code", "toc", "sane_lists", "smarty"]
@@ -155,7 +164,7 @@ def _sanitize_html(html: str) -> str:
                           or not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", v))
                     if not ok:
                         continue
-                keep.append(f'{k}="{v}"')
+                keep.append(f'{k}="{_escape(v)}"')
             self.out.append(f"<{tag}{' ' + ' '.join(keep) if keep else ''}>")
 
         def handle_endtag(self, tag):
@@ -169,7 +178,10 @@ def _sanitize_html(html: str) -> str:
 
         def handle_data(self, data):
             if not self.skip_depth:
-                self.out.append(data)
+                # 转义输出（v0.7.88）：convert_charrefs 已把实体还原成字符，原样
+                # 写回等于把 &lt;script&gt; 文本「解封」成真标签（分享页靠 CSP
+                # 二层兜住、预览 iframe 无 CSP 会执行）
+                self.out.append(_escape(data))
 
     c = _Clean()
     c.feed(html)
@@ -211,35 +223,106 @@ def _inject_toc(body: str) -> tuple[str, str]:
 
 # v0.7.68：按需注入——文档含 ```mermaid 块才引 boot（mermaid 由 boot
 # 动态加载：npmmirror CDN 优先/站内 gzip 回退）；无图文档零 JS 纯静态。
+# v0.7.88：仅作回退——服务端预渲染不可用/未命中时才注入。
 _MERMAID_RE = re.compile(r"^\s*(```|~~~)mermaid\b", re.M)
 _MERMAID_BOOT = '<script src="/share/assets/mmd-boot.js"></script>\n'
 
 
-def convert(md_text: str, title: str = "Document",
-            base_dir: Path | None = None, *, mermaid: bool = False) -> str:
-    """md → 自包含 html。mermaid=True（预览变体）注入渲染脚本（需要页面
-    允许脚本+站内 /assets/mermaid.min.js）；分享页保持零 JS。"""
+def _placeholder_prefix(md_text: str) -> str:
+    """占位行前缀：避开原文已有字样（防误替换）。"""
+    prefix = "LOADNMMD"
+    while prefix in md_text:
+        prefix += "X"
+    return prefix
+
+
+def _prerender_mermaid(md_text: str) -> tuple[str, dict[int, str], bool]:
+    """```mermaid 块 → 占位行（渲染成功的），返回 (新 md, {序号: svg},
+    是否真的尝试过)。尝试过但失败的块（语法错）原样保留——markdown 仍按
+    代码块出，与客户端路线「语法错保留代码块」同义，脚本也救不了。
+    attempted=False（渲染器不可用/抢不到并发闸/子进程失败）时原样返回，
+    调用方回退客户端脚本路线。"""
+    from . import mermaid_svg
+
+    blocks = mermaid_svg.extract_blocks(md_text)
+    if not blocks:
+        return md_text, {}, True      # 提取不到（引用块/缩进 ≥4）：脚本路线同样渲染不了
+    svgs, attempted = mermaid_svg.render([b.code for b in blocks])
+    if not attempted:
+        return md_text, {}, False
+    ok = {i: s for i, s in enumerate(svgs) if s}
+    if not ok:
+        return md_text, {}, True
+    prefix = _placeholder_prefix(md_text)
+    parts: list[str] = []
+    last = 0
+    for i, b in enumerate(blocks):
+        parts.append(md_text[last:b.start])
+        last = b.end
+        parts.append(f"\n{' ' * b.indent}{prefix}{i}END\n" if i in ok
+                     else md_text[b.start:b.end])
+    parts.append(md_text[last:])
+    return "".join(parts), ok, True
+
+
+def convert_ex(md_text: str, title: str = "Document",
+               base_dir: Path | None = None, *, mermaid: bool = False,
+               prerender: bool | None = None) -> tuple[str, bool]:
+    """md → 自包含 html，返回 (html, has_script)。
+
+    mermaid=True 开启客户端路线（页面需允许脚本+站内 /share/assets/
+    mermaid.min.js，或 CDN）；prerender=None 自动探测服务端渲染器（可用则
+    内嵌 SVG，页面零脚本），True 强制尝试，False 关闭。"""
     md2, _ = _inline_images(md_text, base_dir)
     md2 = _strip_remote_images(md2)
+    svgs: dict[int, str] = {}
+    attempted = False
+    if prerender is not False and _MERMAID_RE.search(md2):
+        from . import mermaid_svg
+        if prerender or mermaid_svg.available():
+            md2, svgs, attempted = _prerender_mermaid(md2)   # 未尝试=原样返回
     body = _md.markdown(md2, extensions=_EXTENSIONS)
     body = _sanitize_html(body)
+    if svgs:
+        # 消毒之后注入（与 TOC 同策略：SVG 已过 mermaid_svg.sanitize_svg 白名单，
+        # 不再走 html 白名单——那会剥掉 svg/style 标签）。占位行通常落成 <p>，
+        # 紧凑列表里是裸文本——两种形态都收。
+        pat = re.compile(r"(?:<p>)?" + _placeholder_prefix(md_text) + r"(\d+)END(?:</p>)?")
+
+        def _sub(m: re.Match) -> str:
+            svg = svgs.get(int(m.group(1)))
+            return f'<div class="mmd-box">{svg}</div>' if svg else m.group(0)
+        body = pat.sub(_sub, body)
     body, toc = _inject_toc(body)
     body_cls = ' class="has-toc"' if toc else ""
     inner = (f"{toc}\n<main>\n{body}\n</main>" if toc
              else body)
-    boot = (_MERMAID_BOOT if mermaid and _MERMAID_RE.search(md2) else "")
+    # boot 仅在渲染器没尝试时才需要（不可用/抢不到并发闸/子进程失败）：
+    # 尝试过的文档一律零脚本——语法错块保留代码块，脚本路线同样救不了；
+    # 引用块/缩进 ≥4 的围栏两条路线都不识别。
+    has_script = bool(mermaid and not attempted and _MERMAID_RE.search(md2))
+    boot = _MERMAID_BOOT if has_script else ""
     return (
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n"
         "<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         f"<title>{_escape(title)}</title>\n<style>{CSS}</style>\n</head>\n<body{body_cls}>\n"
-        f"{inner}\n</body>\n</html>\n{boot}")
+        f"{inner}\n</body>\n</html>\n{boot}"), has_script
+
+
+def convert(md_text: str, title: str = "Document",
+            base_dir: Path | None = None, *, mermaid: bool = False,
+            prerender: bool | None = None) -> str:
+    """md → 自包含 html（convert_ex 的只取 html 形态）。"""
+    return convert_ex(md_text, title, base_dir, mermaid=mermaid, prerender=prerender)[0]
 
 
 def convert_file(src: Path, dst: Path | None = None) -> Path:
+    """落盘导出：默认走服务端预渲染——本地 file:// 打开也能看图（客户端
+    路线引用的是站内绝对路径 /share/assets/，离线不可达）。"""
     dst = dst or src.with_suffix(".html")
     dst.write_text(convert(src.read_text(errors="replace"),
-                           title=src.stem, base_dir=src.parent), encoding="utf-8")
+                           title=src.stem, base_dir=src.parent, mermaid=True), encoding="utf-8")
     return dst
 
 

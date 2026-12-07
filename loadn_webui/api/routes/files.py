@@ -29,8 +29,8 @@ def get_file(sid: str, path: str, raw: bool = False, render: str = ""):
     if render == "html":
         # 预览统一渲染（v0.7.64）：md → exporter 自包含 HTML（静态 TOC+
         # 自适应宽度+mermaid 渲染脚本）——与分享页同一 convert，预览所见
-        # 即分享所得（差异仅 mermaid：预览 iframe allow-scripts，分享 CSP
-        # sandbox 禁脚本保持代码块形态）。
+        # 即分享所得。mermaid：v0.7.88 起服务端预渲染内嵌 SVG（零脚本）；
+        # 渲染器不可用才回退 boot 脚本（iframe sandbox allow-scripts）。
         p = art.safe_resolve(ws_mod.ws_of(sid), path)
         if p is None or p.suffix.lower() not in (".md", ".markdown"):
             raise HTTPException(404, "file not found（render=html 仅支持 md）")

@@ -44,8 +44,9 @@ async def test_mint_and_serve_md(share_env):
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert "分享链路测试正文" in resp.text
-    assert resp.headers.get("content-security-policy") == (
-        "sandbox allow-scripts; script-src 'self' https://registry.npmmirror.com")  # v0.7.68 CDN 放行
+    # 零脚本页 CSP = 纯 sandbox（v0.7.88 收紧：预渲染内嵌 SVG 后不再需要
+    # allow-scripts；含 mermaid 的 md 见 test_mermaid_svg.py 两种 CSP 对赌）
+    assert resp.headers.get("content-security-policy") == "sandbox"
     # 按需注入（v0.7.68）：fixture 无 mermaid 块 → 零脚本引用
     assert "mmd-boot.js" not in resp.text
     head = await client.head(f"/share/{token}")
