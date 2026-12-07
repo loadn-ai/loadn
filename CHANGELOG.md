@@ -5,6 +5,40 @@
 
 ## [Unreleased]
 
+- **修复：数字员工（组织架构/临时工池/技能绑定）审计三批**（2026-12-08 只读审计
+定谳 2 个 P0、5 个 P1、7 个 P2）。
+  - **P0 ①** `_gc_pool` 死循环：池里只要有一条已退役行，第一轮永远取到它、UPDATE
+    是空操作、永不退出；`recruit` 路由在事件循环里同步调用它 → **整个 webui 冻结**
+    （隔离复现 5s 保险丝触发）。修：只按最久未出勤淘汰 idle；recruit 的 DB 段落改
+    `asyncio.to_thread`。
+  - **P0 ②** 子代理会话 id `<sid>-sub<N>` 跨轮碰撞：manager 每轮重建、N 每轮从 1 起，
+    `SessionManager.create` 对同一 transcript 追加 init、`replay_messages` 不以 init
+    为界 → 新子代理**继承同父会话此前所有 sub_N 的对话**（生产 686 个子会话目录
+    223 个被重复 init，最多 17 个不同任务交错）。修：id 加 8 位唯一后缀；展示归属
+    的 `sub_N`/「子N·」不变。
+  - **P1**：员工改名不删旧 def（幽灵员工仍可点名、人格分裂）→ 改名摘旧 def 并迁移
+    @ 提及统计；重名员工/部门、非法 status 命中 UNIQUE/CHECK 直接 500 → 入口校验
+    （name/status/mbti/dept_id/保留名 general·explore·plan/def 文件名碰撞/tools 须为
+    子代理可用内建工具）+ IntegrityError→409；临时工人设从不注入、busy/used_at/
+    turn_id 永不写、随机取样非设计说的 FIFO → 池文件带 profiles + 按最久未出勤重排、
+    引擎 FIFO 取名并注入 mbti/traits/brief 人设、宿主在 Task 结果卡处回写
+    used_at/turn_id（UI 卡显示「最近出勤」）；**技能绑定此前不可执行**（子代理按设计
+    无 Skill 工具、绑定块只给名字不给路径——「李白」39 次派单都被要求加载它拿不到
+    的技能）→ 绑定员工开放**仅含绑定集**的 Skill 工具、技能面块带 SKILL.md 路径与
+    `command=`、绑定但当前环境缺失的技能 fail-closed 列为「不可用」。
+  - **P2**：tools 白名单无效名静默丢弃（可能零工具）；API 直传逗号串不解析；duty
+    截断 80→160（与 `_type_help` 160 对齐）；frontmatter 值单行化 + 原子写（换行/
+    `---` 不再写坏 def）；`temp_pool` 同名守卫（recruit 跳过活跃池已有名）；临时工
+    「·N」二次出勤的任务记录归一到基名；def/池文件落点统一 `loadn.loadn_home()`，
+    **备份/恢复纳入** `engine-home/{agents,temp_pool.json}`（此前不在
+    LOADN_WEBUI_HOME 内、备份不含）；UI 标注技能/资源绑定是软边界。
+  - 对赌：`tests/test_dw_audit_fixes.py` 13 例（GC 有 retired 行/全 busy、FIFO+档案、
+    LRU 重排+回写、受限 Skill 工具、改名摘 def、10 类校验、API 错误码、frontmatter
+    转义+160、·N 归一）+ `test_backup.py` 1 例；`test_subagent_custom.py` 改按前缀定位
+    子会话目录。
+  - 不做：`state=busy` 并发排班（设计稿 v1 即出范围）；生产 223 份已交错的子会话
+    transcript 不清理（不影响新派单）。
+
 - **变更：自动续跑的判定主体换成轻量模型**（用户：「现在自动续跑的形式太 der 了，
   应该有一个轻量模型，根据每次回复后的文本，自动判断是否需要继续，而不是写一个
   循环」）。旧形式是清单规则循环：todos 未完成项 >0 就续、否则看用户连催「继续」

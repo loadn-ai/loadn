@@ -1,6 +1,8 @@
 """数字员工（DW）：组织架构（部门/员工 CRUD、初始化）+ 临时工池（召集/退役）。"""
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, HTTPException
 
 from ... import db as db_mod
@@ -10,6 +12,12 @@ router = APIRouter(prefix="/api")
 
 
 def _err(e: Exception) -> HTTPException:
+    """ValueError → 400/404/409（按消息关键词）；sqlite3.IntegrityError → 409。
+
+    此前只捕 ValueError：重名员工/部门、非法 status 命中 UNIQUE/CHECK 约束
+    抛的是 IntegrityError，直接 500（2026-12-08 审计 #6）。"""
+    if isinstance(e, sqlite3.IntegrityError):
+        return HTTPException(409, f"约束冲突：{e}")
     msg = str(e)
     code = 404 if "不存在" in msg else (409 if "已存在" in msg else 400)
     return HTTPException(code, msg)
@@ -29,7 +37,7 @@ def init_org():
     with db_mod.conn() as c:
         try:
             n = org_mod.init_org(c)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         audit("org", {"action": "org_init", "employees": n})
         return {"ok": True, "employees": n}
@@ -41,7 +49,7 @@ def create_department(body: dict):
     with db_mod.conn() as c:
         try:
             d = org_mod.upsert_department(c, body)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         audit("org", {"action": "dept_create", "name": d["name"]})
         return d
@@ -52,7 +60,7 @@ def update_department(dept_id: int, body: dict):
     with db_mod.conn() as c:
         try:
             return org_mod.upsert_department(c, body, dept_id)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
 
 
@@ -62,7 +70,7 @@ def delete_department(dept_id: int):
     with db_mod.conn() as c:
         try:
             org_mod.delete_department(c, dept_id)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         audit("org", {"action": "dept_delete", "id": dept_id})
         return {"ok": True}
@@ -74,7 +82,7 @@ def create_employee(body: dict):
     with db_mod.conn() as c:
         try:
             e = org_mod.upsert_employee(c, body)
-        except ValueError as ex:
+        except (ValueError, sqlite3.IntegrityError) as ex:
             raise _err(ex) from None
         audit("org", {"action": "emp_create", "name": e["name"]})
         return e
@@ -87,7 +95,7 @@ def update_employee(emp_id: int, body: dict):
     with db_mod.conn() as c:
         try:
             e = org_mod.upsert_employee(c, body, emp_id)
-        except ValueError as ex:
+        except (ValueError, sqlite3.IntegrityError) as ex:
             raise _err(ex) from None
         audit("org", {"action": "emp_update", "id": emp_id,
                       "fields": sorted(body)})
@@ -100,7 +108,7 @@ def delete_employee(emp_id: int):
     with db_mod.conn() as c:
         try:
             org_mod.delete_employee(c, emp_id)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         audit("org", {"action": "emp_delete", "id": emp_id})
         return {"ok": True}
@@ -148,7 +156,7 @@ def retire_temp(tid: int):
     with db_mod.conn() as c:
         try:
             org_mod.retire_temp(c, tid)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         return {"ok": True}
 
@@ -183,6 +191,6 @@ def bump_mention(body: dict):
     with db_mod.conn() as c:
         try:
             score = org_mod.bump_mention(c, name)
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise _err(e) from None
         return {"name": name, "score": round(score, 2)}

@@ -76,10 +76,12 @@ Task 工具（SubagentManager）在 `assistant`/`user` 事件里以三段形状�
 | 结束卡 | `user` → `tool_result` | `tool_use_id="sub_N"`、`content=text≤2000`、`is_error=(subtype≠success)` |
 
 - `agent_name`（v1.1 起）：引擎取名三级——点名数字员工名（org def 命中）直用
-  → `$LOADN_HOME/temp_pool.json` 临时工池随机取（webui recruit/retire 全量
-  重写，引擎只读）→ 池空回落 `AGENT_NAME_POOL`（`loadn/constants.py`）确定性
-  轮转；回合内撞名追加 `·N` 后缀（`loadn/core/subagent.py _pick_name`）——供
-  宿主 UI 拟人展示。缺该键的旧流按 `子N` 回退展示。
+  → `$LOADN_HOME/temp_pool.json` 临时工池按文件序 FIFO（webui 单写者按最久未
+  出勤重排：recruit/retire/宿主出勤回写 `used_at`；文件同时带 `profiles`
+  {mbti, traits, brief}，引擎据此给池工注入人设）→ 池空回落 `AGENT_NAME_POOL`
+  （`loadn/constants.py`）确定性轮转；回合内撞名追加 `·N` 后缀
+  （`loadn/core/subagent.py _pick_name`）——供宿主 UI 拟人展示，任务记录
+  `/api/org/tasks` 按基名归一。缺该键的旧流按 `子N` 回退展示。
 - `子N·` 前缀与 `sub_N` id 体系是归属配对的唯一约定，**不随版本变更**。
 - 宿主（webui）派生的 `agent_id`/`agent_n`/`agent_role` 等结构化字段不属
   本契约——宿主内部消费面，随宿主版本演进。

@@ -22,6 +22,7 @@ interface Org { departments: Department[]; pool: Record<string, number> }
 interface TempWorker {
   id: number; name: string; mbti: string; traits: string;
   brief: string; state: string;
+  used_at?: string | null; turn_id?: string | null;   // 出勤回写（宿主在 Task 结果卡处记）
 }
 interface AgentTask {
   turn_id: number | null; session_id: string | null; session_title: string;
@@ -237,7 +238,7 @@ export default function OrgPage({ onClose }: { onClose: () => void }) {
       {org && (
         <section className="org-recruit">
           <h3>临时工召集</h3>
-          <p className="org-recruit-note">按人物要求生成 n 名临时工入池；此后未点名的子任务将从池中取名（池空回落默认人名库）。</p>
+          <p className="org-recruit-note">按人物要求生成 n 名临时工入池；此后未点名的子任务将从池中按「最久未出勤优先」轮换取名（档案的性格/召集要求注入人设；池空回落默认人名库）。</p>
           <div className="org-recruit-form">
             <label>人数
               <select value={recN} onChange={e => setRecN(Number(e.target.value))} autoComplete="off">
@@ -265,6 +266,8 @@ export default function OrgPage({ onClose }: { onClose: () => void }) {
                   </div>
                   {w.traits && <div className="org-traits">{w.traits.split(/[,，、]/).filter(Boolean).slice(0, 3).map((t, i) => <span key={i} className="chip ghost">{t.trim()}</span>)}</div>}
                   {w.brief && <div className="org-card-sub">{w.brief}</div>}
+                  {w.used_at && w.state !== 'retired' && (
+                    <div className="org-card-sub org-pool-used">最近出勤 {new Date(w.used_at).toLocaleString()}</div>)}
                   {w.state !== 'retired' && (
                     <button className="icon-btn org-pool-retire" title="退役（不再取用）"
                             onClick={() => void retire(w)}><Trash size={11} /></button>
@@ -363,11 +366,11 @@ function EmpEditor({ depts, emp, onCancel, onSave }: {
           <label>人设（行为准则，进子代理 system 提示）
             <textarea rows={5} value={persona} onChange={e => setPersona(e.target.value)}
                       placeholder="口头禅、说话风格、关注点、交付习惯……"  autoComplete="off"/></label>
-          <label>操作空间 · 工具白名单（逗号分隔，空=通用面）
-            <input value={tools} onChange={e => setTools(e.target.value)} placeholder="如：Read, Grep, WebSearch"  autoComplete="off"/></label>
+          <label>操作空间 · 工具白名单（逗号分隔，空=通用面 Bash/Read/Write/Edit/Grep/Glob 等；Skill 请用下方技能面绑定，MCP/Task 工具不对子代理开放）
+            <input value={tools} onChange={e => setTools(e.target.value)} placeholder="如：Read, Grep, Bash"  autoComplete="off"/></label>
           <label>操作空间 · 独立模型（空=随主）<input value={model} onChange={e => setModel(e.target.value)} placeholder="如：glm-5.3-flash"  autoComplete="off"/></label>
 
-          <label>技能面（DW-7；不选=随会话全量，选中=仅列出的技能）
+          <label>技能面（不选=随会话全量；选中=仅列出的技能，并开放只含这些技能的 Skill 工具。软边界：技能目录同进程可见，绑定靠提示约束）
             <div className="org-bind-list">
               {skillList.length === 0 && <span className="hint">技能库为空或不可读</span>}
               {skillList.map(s => (
@@ -378,7 +381,7 @@ function EmpEditor({ depts, emp, onCancel, onSave }: {
                 </label>))}
             </div>
           </label>
-          <label>资源面（不选=全量；仅列 custom_services，值走环境变量）
+          <label>资源面（不选=全量；仅列 custom_services，值走环境变量。软边界：env 全量可见，绑定靠提示约束）
             {svcList !== null ? (
               <div className="org-bind-list">
                 {svcList.length === 0 && <span className="hint">暂无自定义服务（资源 Hub 可建）</span>}

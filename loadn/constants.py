@@ -56,6 +56,15 @@ ENV_TREE_DEPTH = 2
 SUBAGENT_CONCURRENCY = 4          # Task 工具信号量
 PLAN_MAX_SUBTASKS = 3             # planner 拆分子任务上限（信号量留余量防限流）
 
+# 内建工具名全集 = ToolRegistry.default() 的 AUTO_REGISTER 名单。进程边界铁律
+# （PROTOCOL §0）：loadn_webui 不得 import loadn.tools——数字员工 tools 白名单
+# 校验（org._check_tool_names）用此静态镜像；tests/test_dw_audit_fixes 对赌与
+# 注册表同步（Skill/Task/MCP 不在其中：子代理拿不到，Skill 只经 skills 绑定开放）。
+BUILTIN_TOOL_NAMES = (
+    "Bash", "Edit", "Glob", "Grep", "InteractiveShell", "MultiEdit",
+    "NotebookEdit", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write",
+)
+
 # 子代理自动人名池：小说里与「干活」强相关的人物（侦探≈调研检索、
 # 科学家/工程师≈科研写码、航海/实干≈执行交付、东方侠义/写实≈苦干沟通）。
 # 确定性按序取用（SubagentManager 计数器索引），同回合撞名追加「·N」。

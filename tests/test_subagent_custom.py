@@ -142,14 +142,16 @@ async def test_subagent_title_fallback_and_provider_choice(tmp_path: Path):
     out = await mgr.task("干活A", description="调研")
     assert out.startswith("ok")
     assert seen == []               # general 无 model → 不走 model_provider_factory
-    init = json.loads((tmp_path / "sessions" / "sess-sub1" / "transcript.jsonl")
-                      .read_text().splitlines()[0])
+    # 子会话 id 唯一化（2026-12-08 审计 #2）：<sid>-sub<N>-<8hex>，按前缀定位
+    sub1 = next((tmp_path / "sessions").glob("sess-sub1-*")) / "transcript.jsonl"
+    init = json.loads(sub1.read_text().splitlines()[0])
     assert init["payload"]["title"] == "调研"
     out2 = await mgr.task("干活B")   # 无 description → title 兜底 sub_sid
     assert out2.startswith("ok")
-    init2 = json.loads((tmp_path / "sessions" / "sess-sub2" / "transcript.jsonl")
-                       .read_text().splitlines()[0])
-    assert init2["payload"]["title"] == "sess-sub2"
+    sub2 = next((tmp_path / "sessions").glob("sess-sub2-*")) / "transcript.jsonl"
+    init2 = json.loads(sub2.read_text().splitlines()[0])
+    assert init2["payload"]["title"].startswith("sess-sub2-")
+    assert sub1 != sub2 and len(list((tmp_path / "sessions").glob("sess-sub*"))) == 2
 
 
 async def test_build_agent_wires_skill_and_agents(tmp_path, monkeypatch):

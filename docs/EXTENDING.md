@@ -213,6 +213,25 @@ WebSearch/WebFetch/Task——落会话 `.claude/settings.json`
   `mention` / `mention-list`）：正式员工 = 一份 agent 定义（tools 白名单 /
   model / persona），CRUD 同步落 `$LOADN_HOME/agents/<名>.md`，引擎天然
   加载；聊天框 `@` 提及选择器走 `mention-list` / `mention` 计分。
+- 边界与校验（2026-12-08 审计后）：
+  - 子代理工具面只认 `ToolRegistry.default()` 的内建名——`tools` 白名单写
+    Skill/MCP/Task 会被引擎静默过滤，故保存时即校验（400）。**Skill 只能经
+    `skills` 绑定开放**：绑定了技能的员工拿到一个 enum 只含绑定集的 Skill
+    工具，技能面块同时给出 SKILL.md 路径；绑定但当前环境未安装的技能
+    fail-closed 标为「不可用」。
+  - 员工名不得与内建类型同名（general/explore/plan 会劫持默认派发）、不重名、
+    不含换行、def 文件名不碰撞；`status` ∈ {active, disabled}、`mbti` 16 型、
+    `dept_id` 须存在；改名同步摘除旧名 def（不留幽灵员工）并迁移 @ 统计。
+  - frontmatter 值一律单行化（duty/name 含换行或 `---` 不再写坏 def），def
+    原子写；`description` 的职责截断 160（与 `_type_help` 一致）。
+  - 技能/资源绑定是**软边界**（子代理与主会话同 cwd 同进程，目录与 env 全量
+    可见，绑定靠 system_add 约束；硬边界 = 独立 workspace，backlog）。
+  - def 与 `temp_pool.json` 落引擎 home（`loadn.loadn_home()`，通常
+    `~/.loadn`），**不在** `LOADN_WEBUI_HOME` 内；备份/恢复以
+    `engine-home/{agents,temp_pool.json}` 单独纳入。
+  - 临时工池：`recruit` 同名守卫（活跃池已有名跳过）；池文件按最久未出勤
+    重排，引擎 FIFO 取名并注入档案人设；宿主在 Task 结果卡处回写
+    `used_at/turn_id`。`state=busy` 并发排班未实现（设计 v1 出范围）。
 
 ## 7. 会话工作区模板（prompts/）
 

@@ -8,6 +8,7 @@
   var/server_token   API token（小）
   var/audit.db       审计账本（小）
   var/audit_heads/   审计锚点（小）
+  engine-home/       数字员工 agent def + temp_pool.json（引擎 home，不在数据根内）
   workspace/         会话数据（选择性：排除 node_modules/.venv/.snapshots/
                                 chrome*/.git 等可重建内容）
 
@@ -44,6 +45,18 @@ CRITICAL_FILES = [
 
 # DB 用 backup API（WAL 安全）
 DB_PATH = "var/loadn.db"
+
+# 引擎 home（$LOADN_HOME / ~/.loadn）侧的数字员工数据——不在数据根内，单独纳入
+ENGINE_HOME_ITEMS = ("agents", "temp_pool.json")
+
+
+def _engine_home() -> Path | None:
+    """引擎 home（与 org._loadn_home 同源）；解析失败=跳过不阻断备份。"""
+    try:
+        from . import org as _org
+        return _org._loadn_home()
+    except Exception:  # noqa: BLE001
+        return None
 
 # workspace 排除项（可重建/可再生/体积大不可替代价值低）
 WORKSPACE_EXCLUDES = [
@@ -115,6 +128,23 @@ def cmd_backup_run(full_workspace: bool = False) -> int:
         heads_dst = dst / "var" / "audit_heads"
         if not heads_dst.exists():
             shutil.copytree(heads_src, heads_dst)
+
+    # 3b) 引擎 home 侧的数字员工数据（agents/*.md 员工 def + temp_pool.json
+    #     临时工池）：不在 LOADN_WEBUI_HOME 内，此前备份不含（2026-12-08 审计 #13）
+    eh = _engine_home()
+    if eh is not None:
+        for rel in ENGINE_HOME_ITEMS:
+            src = eh / rel
+            try:
+                if src.is_dir():
+                    shutil.copytree(src, dst / "engine-home" / rel,
+                                    dirs_exist_ok=True)
+                elif src.is_file():
+                    (dst / "engine-home" / rel).parent.mkdir(
+                        parents=True, exist_ok=True)
+                    shutil.copy2(src, dst / "engine-home" / rel)
+            except OSError as e:
+                errors.append(f"engine-home/{rel}: {e}")
 
     # 4) workspace（选择性）
     print("[3/3] workspace（排除可重建目录）")
@@ -289,6 +319,20 @@ def cmd_backup_restore(date: str) -> int:
     db_src = src / DB_PATH
     if db_src.exists():
         shutil.copy2(db_src, data_root / DB_PATH)
+
+    # 恢复引擎 home 的数字员工数据（def 是引擎侧真源，与 DB 同一份备份同时点）
+    eh = _engine_home()
+    if eh is not None:
+        for rel in ENGINE_HOME_ITEMS:
+            s_p = src / "engine-home" / rel
+            try:
+                if s_p.is_dir():
+                    shutil.copytree(s_p, eh / rel, dirs_exist_ok=True)
+                elif s_p.is_file():
+                    (eh / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(s_p, eh / rel)
+            except OSError as e:
+                print(f"  ! engine-home/{rel} 恢复失败：{e}", file=sys.stderr)
 
     # 恢复 workspace（rsync 返回码必须查——半恢复=新 DB 配旧/缺工作区，
     # sessions 指向不存在的任务文件）

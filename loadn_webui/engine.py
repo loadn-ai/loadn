@@ -1122,6 +1122,14 @@ class Engine:
                 # ——防 Grep/Read 成功命中错误特征文本（如搜 Traceback）误标。
                 is_err = bool(b.get("is_error")) or (
                     name == "Bash" and _result_looks_failed(result))
+                # 临时工出勤回写（2026-12-08 审计 #5）：Task 结果卡到达即把
+                # 池工 used_at/turn_id 落库（池文件按 LRU 重排 + 任务记录
+                # 「出勤留痕」）——此前三列没有任何写入路径。正式员工/兜底
+                # 名不在池里=no-op；失败只告警不影响 turn。
+                if (name == "Task" and not at.quiet
+                        and tuid in at.agent_names):
+                    from . import org as _org_mod
+                    _org_mod.note_temp_used(at.agent_names[tuid], tid)
                 self._emit(at, sid, "tool_result",
                            {"turn_id": tid, "id": tuid, "name": name,
                             "is_error": is_err, "brief": brief, "result": result})

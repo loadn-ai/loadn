@@ -309,3 +309,36 @@ def test_r13_refresh_default_assets(tmp_path, monkeypatch):
         encoding="utf-8") == "新模板内容+执行环境节"
     assert (data / "other.md.tmpl").read_text(
         encoding="utf-8") == "用户定制版"
+
+
+def test_engine_home_items_roundtrip(_iso, monkeypatch):
+    """数字员工 def / temp_pool.json 在引擎 home（不在数据根内）：备份纳入
+    engine-home/、恢复回引擎 home（2026-12-08 审计 #13：此前备份不含）。"""
+    import uuid
+    eh = bk._engine_home()
+    assert eh is not None
+    agents = eh / "agents"
+    agents.mkdir(parents=True, exist_ok=True)
+    marker = agents / f"_bkprobe-{uuid.uuid4().hex[:6]}.md"
+    marker.write_text("---\nname: probe\n---\n正文", encoding="utf-8")
+    pool = eh / "temp_pool.json"
+    old = pool.read_text(encoding="utf-8") if pool.exists() else None
+    pool.write_text('{"names": ["probe"]}', encoding="utf-8")
+    try:
+        _seed(_iso)
+        assert bk.cmd_backup_run() == 0
+        src = next(bk.BACKUP_ROOT.iterdir())
+        assert (src / "engine-home" / "agents" / marker.name).exists()
+        assert (src / "engine-home" / "temp_pool.json").exists()
+        marker.unlink()
+        pool.unlink()
+        monkeypatch.setattr("builtins.input", lambda: "yes")
+        assert bk.cmd_backup_restore(src.name) == 0
+        assert marker.exists(), "恢复后员工 def 应回到引擎 home"
+        assert pool.exists() and "probe" in pool.read_text(encoding="utf-8")
+    finally:
+        marker.unlink(missing_ok=True)
+        if old is None:
+            pool.unlink(missing_ok=True)
+        else:
+            pool.write_text(old, encoding="utf-8")

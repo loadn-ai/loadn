@@ -59,7 +59,7 @@ TOOL_NOTES = {
     "NotebookEdit": "编辑 Jupyter notebook 的 cell（replace/insert/delete，按 cell_id）。",
     "Grep": "内容搜索（默认 rg；命中超 200 条会截断，建议收窄）。",
     "Glob": "文件名模式匹配（按修改时间倒序，≤100 条）。",
-    "Task": "派子代理（独立上下文，只回传最终结果；搜索/调研优先用它防污染主上下文）。注意：子代理没有 Skill 工具——skill 评估与加载是主 agent 的责任，派发前先自己 Skill 加载拿到方法论再编排。",
+    "Task": "派子代理（独立上下文，只回传最终结果；搜索/调研优先用它防污染主上下文）。注意：子代理默认没有 Skill 工具——skill 评估与加载是主 agent 的责任，派发前先自己 Skill 加载拿到方法论再编排；例外：绑定了技能的数字员工（subagent_type=员工名）开放仅限绑定集的 Skill 工具。",
     "WebFetch": "抓网页正文（≤5 万字符）。",
     "WebSearch": "网页搜索（top10）。",
     "TodoWrite": "任务清单全量覆盖写（复杂任务先列清单，推进即更新）。",

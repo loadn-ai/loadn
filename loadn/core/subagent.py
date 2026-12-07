@@ -11,7 +11,6 @@ planner（core/plan.py）仍只产内建三类型——自定义类型不经并�
 from __future__ import annotations
 
 import asyncio
-import random
 import time
 from pathlib import Path
 
@@ -44,6 +43,8 @@ SUBAGENT_PROMPT = """你是被派来独立完成一项子任务的 agent。纪�
 - 结果要自包含：派发方看不到你的中间过程，需要的证据（文件路径、行号、
   数字）必须写进最终回复。
 - 完成即收束；无法完成时返回「阻塞：<原因>」一行。
+- 工具面里没有 Skill 工具时不要尝试加载技能（上下文里的技能索引仅供
+  参考）；需要其方法论就用 Read 读对应 SKILL.md，或在阻塞说明里写明。
 """
 
 # 各用途的工具面（全部无 Task——禁递归）
@@ -134,60 +135,118 @@ class SubagentManager:
 
     def _pick_name(self, forced: str | None = None) -> str:
         """子代理取名：forced（点名员工名）优先直用；否则临时工池优先
-        （temp_pool.json 随机取），池空回落 AGENT_NAME_POOL 确定性轮转；
-        同回合撞名追加「·N」。
+        （temp_pool.json 按文件序 FIFO——webui 单写者按最久未出勤重排），
+        池空回落 AGENT_NAME_POOL 确定性轮转；同回合撞名追加「·N」。
 
-        池文件由 webui recruit/retire 全量重写（单写者），引擎侧只读零竞态。"""
+        池文件由 webui recruit/retire/出勤回写全量重写（单写者），引擎侧
+        只读零竞态。此前是 random.sample 随机取样（设计稿写的是 FIFO，
+        且 used_at 从未被写——两头都不成立）。"""
         if forced:
             name = forced if forced not in self._used_names \
                 else f"{forced}·{self._n}"
             self._used_names.add(name)
             return name
         base = None
-        pool = self._temp_pool_names()
-        if pool:
-            for cand in random.sample(pool, len(pool)):
-                if cand not in self._used_names:
-                    base = cand
-                    break
+        pool, _profiles = self._temp_pool()
+        for cand in pool:                   # FIFO：文件序=最久未出勤优先
+            if cand not in self._used_names:
+                base = cand
+                break
         if base is None:
             base = AGENT_NAME_POOL[(self._n - 1) % len(AGENT_NAME_POOL)]
         name = base if base not in self._used_names else f"{base}·{self._n}"
         self._used_names.add(name)
         return name
 
-    def _temp_pool_names(self) -> list[str]:
-        """读 $LOADN_HOME/temp_pool.json（缺文件/坏 JSON=空池，静默回落）。"""
+    def _temp_pool(self) -> tuple[list[str], dict[str, dict]]:
+        """读 $LOADN_HOME/temp_pool.json → (names, profiles)。
+
+        profiles={name: {mbti, traits, brief}}（旧格式无 profiles → 空）；
+        缺文件/坏 JSON=空池，静默回落。"""
         import json as _json
         try:
             raw = (self.home or loadn_home()).joinpath(
                 "temp_pool.json").read_text(encoding="utf-8")
-            names = _json.loads(raw).get("names")
-            return [str(n)[:32] for n in names if str(n).strip()] \
+            data = _json.loads(raw)
+            names = data.get("names")
+            names = [str(n)[:32] for n in names if str(n).strip()] \
                 if isinstance(names, list) else []
+            prof = data.get("profiles")
+            profiles = ({str(k): v for k, v in prof.items() if isinstance(v, dict)}
+                        if isinstance(prof, dict) else {})
+            return names, profiles
         except (OSError, ValueError, AttributeError):
-            return []
+            return [], {}
+
+    def _temp_pool_names(self) -> list[str]:
+        return self._temp_pool()[0]
+
+    def _temp_persona(self, name: str) -> str:
+        """临时工人设块：池档案（mbti/traits/brief）→ system_add 前置。
+
+        此前池工只有名字进 Task 卡、档案从不进提示——「召集要求：懂数据
+        合规的法务助理」对子代理行为零影响（2026-12-08 审计 #5）。"""
+        base = name
+        if "·" in name and name.rsplit("·", 1)[1].isdigit():
+            base = name.rsplit("·", 1)[0]
+        p = self._temp_pool()[1].get(base)
+        if not p:
+            return ""
+        head = f"你是{name}，本次任务的临时工。"
+        if p.get("mbti"):
+            head += f"性格：{p['mbti']}"
+            head += f"（{p['traits']}）。" if p.get("traits") else "。"
+        parts = [head]
+        if p.get("brief"):
+            parts.append(f"召集时的人物要求：{str(p['brief'])[:200]}")
+        parts.append("工作要求：按上述性格与要求行事；结论要专业、可执行。")
+        return "\n\n".join(parts)
+
+    def _discover(self) -> dict:
+        try:
+            from loadn.core.skills import discover_skills
+            return discover_skills(self.cwd)
+        except Exception:                       # noqa: BLE001 发现失败=无绑定面
+            return {}
+
+    def _bound_skills(self, conf: dict) -> dict:
+        """绑定技能 ∩ 当前 cwd 可发现技能 → {name: SkillInfo}（受限 Skill
+        工具的开放集）。"""
+        sk = conf.get("skills") or []
+        if not sk:
+            return {}
+        found = self._discover()
+        return {n: found[n] for n in sk if n in found}
 
     def _bind_blocks(self, conf: dict) -> str:
         """DW-7 能力绑定块（skills/resources/memory → system_add 前置）。
 
         软边界声明：subagent 与主会话同 cwd 同进程——技能目录与资源 env
         物理上仍全量可见，本块以职责面声明约束模型行为（硬边界=独立
-        workspace，backlog）。任一块为空即整块不注入（零开销）。"""
+        workspace，backlog）。任一块为空即整块不注入（零开销）。
+        技能面 fail-closed：绑定了但在当前环境找不到的技能也列出（标明
+        不可用）——此前找不到就整块消失，限制静默失效（审计 #9）。"""
         blocks: list[str] = []
         sk = conf.get("skills")
         if sk:
-            try:
-                from loadn.core.skills import discover_skills
-                found = discover_skills(self.cwd)
-            except Exception:                       # noqa: BLE001 发现失败=无绑定面
-                found = {}
+            found = self._discover()
             rows = [f"- {found[n].name}：{str(found[n].description)[:120]}"
+                    f"（SKILL.md：{found[n].path}；调 Skill 工具 command={n}"
+                    f" 加载正文）"
                     for n in sk if n in found]
-            if rows:
-                blocks.append("## 你的技能面（只可用下列技能）\n"
-                              + "\n".join(rows)
-                              + "\n未列出的技能不属于你的职责范围，请勿调用。")
+            missing = [str(n) for n in sk if n not in found]
+            if rows or missing:
+                lines: list[str] = []
+                if rows:
+                    lines.append("## 你的技能面（只可用下列技能）")
+                    lines += rows
+                    lines.append("未列出的技能不属于你的职责范围，请勿调用。")
+                if missing:
+                    lines.append("以下绑定技能在当前环境未安装、不可用："
+                                 + "、".join(missing)
+                                 + "——需要它们的任务请返回「阻塞：技能未安装」，"
+                                   "不要用其他方式绕过。")
+                blocks.append("\n".join(lines))
         rs = conf.get("resources")
         if rs:
             rows = []
@@ -230,7 +289,13 @@ class SubagentManager:
 
         async with self._sem:
             self._n += 1
-            sub_sid = f"{self.session_id}-sub{self._n}"
+            # 子会话 id 必须每次派发唯一：manager 每轮重建、_n 每轮从 1 起，
+            # 此前 <sid>-sub<N> 跨轮碰撞——SessionManager.create 对同一
+            # transcript 追加 init 并复用文件，replay_messages 又不以 init
+            # 为界，新子代理继承同父会话此前所有 sub_N 的对话（生产 686 个
+            # 子会话目录 223 个被重复 init，最多 17 个不同任务交错；审计 #2）。
+            import uuid as _uuid
+            sub_sid = f"{self.session_id}-sub{self._n}-{_uuid.uuid4().hex[:8]}"
             card_id = f"sub_{self._n}"
             # 人卡合一（DW 点名派发修复）：subagent_type 命中自定义类型
             # （org 数字员工 def）时 agent_name 用员工名——此前恒池取临时工
@@ -260,6 +325,15 @@ class SubagentManager:
             tool_names = conf.get("tools") or GENERAL_TOOLS
             tools = {name: self.registry.get(name) for name in tool_names
                      if self.registry.get(name) is not None}
+            # DW-7 技能绑定可执行化（审计 #4）：子代理默认没有 Skill 工具
+            # （context.TOOL_NOTES），绑定了技能的员工此前只拿到一段「技能
+            # 面」文字却无法加载正文（李白/ui-redesign 39 次派单都做不到）。
+            # 带绑定的员工开放**受限** Skill 工具——enum 只含绑定集；显式
+            # tools 里写了 Skill 且无绑定 → 仍按注册表（无则无）。
+            bound_skills = self._bound_skills(conf)
+            if bound_skills:
+                from loadn.tools.skill import SkillTool
+                tools["Skill"] = SkillTool(bound_skills)
             model = conf.get("model")
             provider = (self.model_provider_factory(model)
                         if (model and self.model_provider_factory is not None)
@@ -270,11 +344,14 @@ class SubagentManager:
                 settings=LoopSettings(max_turns=50, no_compact=False),
                 ctx=ToolContext(cwd=self.cwd))
             # 用途 system 附加（ContextAssembler 的宪法之上）；DW-7
-            # 能力绑定块（技能面/资源面/岗位记忆）置于用途之前
+            # 能力绑定块（技能面/资源面/岗位记忆）置于用途之前；临时工
+            # （非点名员工）再前置池档案人设（mbti/traits/brief）
             extra = conf["system_add"]
-            bind = self._bind_blocks(conf)
-            if bind:
-                extra = bind + "\n\n" + extra
+            persona = ("" if subagent_type in self.custom_types
+                       else self._temp_persona(agent_name))
+            for block in (self._bind_blocks(conf), persona):
+                if block:
+                    extra = block + "\n\n" + extra
             core.assembler = _PatchedAssembler(core.assembler, extra)
 
             # 归属转发：把子代理的工具活动（tool_use/tool_result）打上
@@ -451,8 +528,8 @@ class TaskTool(Tool):
             for n in custom:
                 desc = " ".join(str((types.get(n) or {}).get("description")
                                      or "").split())
-                if len(desc) > 120:
-                    desc = desc[:117] + "..."
+                if len(desc) > 160:                 # 与 org.sync_agent_def 的 duty[:160] 对齐
+                    desc = desc[:157] + "..."
                 lines.append(f"{n}={desc}" if desc else n)
             base += (" | 数字员工/自定义（按职责选人）：" + "；".join(lines)
                      + "。派单规则：任务涉及专业领域（法务/设计/数据/运营…）时"
