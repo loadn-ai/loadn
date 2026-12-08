@@ -687,8 +687,12 @@ def _refresh_session_settings() -> int:
 
 def cmd_upgrade(version: str | None = None, *, wait_idle: int = 1800,
                 health_timeout: int = 90, no_backup: bool = False,
-                yes: bool = False, require_idle: bool = False) -> int:
-    """升级到指定版本（缺省=最新已 build 的）。失败自动回滚（L1）。"""
+                yes: bool = False, require_idle: bool = False,
+                resume: bool = True) -> int:
+    """升级到指定版本（缺省=最新已 build 的）。失败自动回滚（L1）。
+
+    resume（v0.7.89，默认开）：healthcheck 通过后对被 3.5 步优雅停的 turn 投递
+    平台续跑消息——「stopped 可续」从「有个按钮」变成「真的会续」；--no-resume 关。"""
     with _ops_lock():
         rels = _list_releases()
         if not rels:
@@ -766,12 +770,15 @@ def cmd_upgrade(version: str | None = None, *, wait_idle: int = 1800,
         #      进场；无活跃时零成本直接过）：restart 裸停机会让引擎收 SIGTERM
         #      把半程 turn 收尾成 done（假完成，2026-10-26 v0.7.51 生产实证）。
         #      走平台 stop 通道 = 引擎正常停轮，turn 标 stopped（前端明示可续）
+        active_before = _active_turns()          # 升级续跑的名单（见 5/5 之后）
         lingering = _graceful_stop_active()
         if lingering:
             print(f"  ⚠ {len(lingering)} 个 turn 未能优雅停止（restart 将强制中断）：",
                   file=sys.stderr)
             for t in lingering[:5]:
                 print(f"     · turn {t['id']}  {t['session_id']}", file=sys.stderr)
+        stopped = [t for t in active_before
+                   if t["id"] not in {x["id"] for x in lingering}]
 
         # 4) 换指针 + restart
         print(f"[4/5] 切换 current: {cur} → {target}")
@@ -803,6 +810,19 @@ def cmd_upgrade(version: str | None = None, *, wait_idle: int = 1800,
             _write_deploy_json(dep)
             _log(f"upgrade {old} → {target} ok")
             print(f"✓ 升级成功：{target}（previous={old}）")
+            # 5.5) 升级续跑（v0.7.89）：被 3.5 步停掉的 turn 不是任务结束——给它们
+            #      投平台续跑，别让任务断在半路等用户自己发现。失败只提示不回滚
+            #      （升级本身已成功）；未能优雅停的（lingering）不在此列，上面已点名。
+            if stopped:
+                if resume:
+                    resumed = _resume_stopped_after_upgrade(stopped, target)
+                    _log(f"resume after upgrade → {target}: "
+                         f"{[(t['id'], t.get('new_turn')) for t in resumed]}")
+                    print(f"  升级续跑：{len(resumed)}/{len(stopped)} 个被停 turn 已投递继续")
+                else:
+                    print(f"  --no-resume：{len(stopped)} 个被停 turn 未续跑——"
+                          f"请到对应会话手动「继续」（turn "
+                          f"{', '.join(str(t['id']) for t in stopped[:5])}）")
             return EXIT_OK
 
         # 失败 → 自动回滚
@@ -919,17 +939,73 @@ def _wait_idle(timeout_s: int, *, yes: bool = False) -> bool:
 
 
 def _active_turns() -> list[dict]:
-    """当前 queued/running 的 turn（强切点名用）。"""
+    """当前 queued/running 的 turn（强切点名 / 升级续跑用；mode 随原 turn）。"""
     db = DATA_ROOT / "var" / "loadn.db"
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         rows = conn.execute(
-            "SELECT id, session_id FROM turns WHERE status IN"
+            "SELECT id, session_id, mode FROM turns WHERE status IN"
             " ('queued','running') ORDER BY id").fetchall()
         conn.close()
-        return [{"id": r[0], "session_id": r[1]} for r in rows]
+        return [{"id": r[0], "session_id": r[1], "mode": r[2]} for r in rows]
     except sqlite3.Error:
         return []
+
+
+# 升级续跑消息（v0.7.89）：前缀「【平台通知」属引擎 _PLATFORM_USER_PREFIXES——
+# 续跑判定器取「当前任务」时跳过它，不会把这条当成新的用户任务。
+RESUME_AFTER_UPGRADE_TEXT = (
+    "【平台通知】服务刚升级到 {target}，你上一轮是被平台升级流程优雅停止的——"
+    "不是任务结束、也不是用户叫停。请从中断处继续执行当前任务：先核对工作区"
+    "现场（PROGRESS/已改文件），不要重做已完成的步骤；上一条回复若只写了一半，"
+    "补完后立即执行其「下一步」。")
+
+
+def _resume_stopped_after_upgrade(stopped: list[dict], target: str) -> list[dict]:
+    """升级成功后对被 3.5 步优雅停的 turn 投递平台续跑消息（走与自动续跑同一入口
+    POST /api/sessions/{sid}/messages → ENGINE.submit，mode 随原 turn）。
+
+    为什么要有这一步（2026-12-08 v0.7.88 生产实证）：升级把另一个会话正在跑的
+    turn 优雅停成 stopped 后就没人管了——任务断在半路，要等用户自己发现再点
+    「继续」。「可续」只是前端有个按钮，不是真的会续。
+
+    排除发起升级的会话自身（环境变量 LOADN_SESSION_ID）：它的执行体在 upgrade
+    子进程之外还活着，再投一条会与之并行。失败不阻断——升级已经成功，续跑只是
+    善后；返回投递成功的 turn。
+    """
+    import urllib.error
+
+    if not stopped:
+        return []
+    base = _health_url().rsplit("/api/health", 1)[0]
+    tok = _health_token()
+    me = os.environ.get("LOADN_SESSION_ID") or ""
+    text = RESUME_AFTER_UPGRADE_TEXT.format(target=target)
+    done: list[dict] = []
+    for t in stopped:
+        if t["session_id"] == me:
+            print(f"  升级续跑：跳过发起升级的会话 {me}（其执行体仍在运行）")
+            continue
+        body = json.dumps({"text": text, "mode": t.get("mode") or "foreground"},
+                          ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            f"{base}/api/sessions/{t['session_id']}/messages", data=body,
+            method="POST", headers={"Content-Type": "application/json"})
+        if tok:
+            req.add_header("Authorization", f"Bearer {tok}")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                d = json.loads(r.read() or b"{}")
+            new_tid = (d.get("turn") or {}).get("id")
+            print(f"  升级续跑：turn {t['id']} → 新 turn {new_tid}（会话 {t['session_id']}）")
+            done.append({**t, "new_turn": new_tid})
+        except urllib.error.HTTPError as e:
+            print(f"  ⚠ 升级续跑 turn {t['id']} 失败（HTTP {e.code}）——请在该会话手动「继续」",
+                  file=sys.stderr)
+        except Exception as e:                        # noqa: BLE001 网络层——不阻断
+            print(f"  ⚠ 升级续跑 turn {t['id']} 失败：{e}——请在该会话手动「继续」",
+                  file=sys.stderr)
+    return done
 
 
 def _graceful_stop_active(timeout_s: int = 30) -> list[dict]:

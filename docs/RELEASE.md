@@ -45,6 +45,9 @@ git tag v0.7.83
 
 # 4. 升级生产（不等 idle：活跃 turn 先优雅停再切；--yes 兜底门禁/超时确认）
 loadn-web upgrade --wait-idle 0 --yes
+# 被优雅停的 turn 在 healthcheck 通过后自动投平台续跑（--no-resume 关）。
+# 在 loadn 会话内发起升级时带上 LOADN_SESSION_ID（sudo env 会清环境）——
+# 否则升级续跑会给自己也投一条，与仍在运行的执行体并行。
 # 缺省=最新：loadn-web upgrade（默认 --wait-idle 1800，超时仍非 idle 则退出 2）
 # 发版后复核：loadn-web release status（current 应为 v0.7.83）
 
@@ -158,6 +161,9 @@ upgrade（[1/5]…[5/5]）:
   → 原子换 current 指针（ln -s 临时名 + mv -T rename(2)）
   → sudo -n systemctl restart loadn
   → healthcheck（/api/health 200 + release 版本匹配，默认 90s，带 Bearer token）
+  → 升级续跑（v0.7.89）：对 3.5 步优雅停掉的 turn 各投一条「【平台通知】服务刚升级到
+            vX…请从中断处继续」（POST /api/sessions/{sid}/messages，mode 随原 turn；
+            排除发起会话 LOADN_SESSION_ID；--no-resume 关；投递失败只提示不回滚）
   → 失败自动回滚（翻回 previous + restart + 30s 复验）
 ```
 
@@ -165,6 +171,14 @@ upgrade（[1/5]…[5/5]）:
 KillMode=process 幸存 + 收养续跑；沙箱档带 `--die-with-parent`，主进程死=同死——
 强切必打断，需用户手动「继续」（故非空闲升级须可见；`--require-idle` 严格模式下
 有活跃 turn 直接拒绝升级）。
+
+**「stopped 可续」现在真的会续**（v0.7.89 起；2026-12-08 v0.7.88 发版实证：优雅停
+把另一会话的 turn 停在半路，之后只剩一个按钮，要等用户自己发现）：healthcheck
+通过后 upgrade 对每个被优雅停的 turn 投一条平台续跑消息（前缀 `【平台通知`，
+引擎取「当前任务」时跳过它），mode 随原 turn。发起升级的会话自身不投（环境变量
+`LOADN_SESSION_ID`）——`sudo env` 会清环境，从会话内发起时记得显式带上。
+`--no-resume` 关闭并点名被停 turn；未能优雅停的（lingering）不在名单，restart 前
+已点名。
 
 ## 应急恢复（L3——current venv 坏了）
 

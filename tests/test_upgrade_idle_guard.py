@@ -163,3 +163,109 @@ def test_graceful_stop_timeout_and_http_error(monkeypatch, capsys):
     out = ops_mod._graceful_stop_active(timeout_s=1)
     assert [t["id"] for t in out] == [5]
     assert "HTTP 500" in capsys.readouterr().err
+
+
+# ------------------------------------------- 升级续跑（v0.7.89）：被优雅停的 turn 真的会续
+def _patch_upgrade_to_success(monkeypatch, *, active, lingering, posts: list):
+    """把 upgrade 桩到「healthcheck 通过」之后：restart/healthcheck/deploy.json 全假。"""
+    _patch_stubs(monkeypatch, active=active)
+    monkeypatch.setattr(ops_mod, "_backup_db", lambda *a, **k: Path("/tmp/x"))
+    monkeypatch.setattr(ops_mod, "refresh_default_assets", lambda _p: 0)
+    monkeypatch.setattr(ops_mod, "_refresh_session_settings", lambda: 0)
+    monkeypatch.setattr(ops_mod, "_graceful_stop_active", lambda **k: lingering)
+    monkeypatch.setattr(ops_mod, "_switch_current", lambda *a, **k: None)
+    monkeypatch.setattr(ops_mod.subprocess, "run",
+                        lambda *a, **k: type("R", (), {"returncode": 0, "stderr": ""})())
+    monkeypatch.setattr(ops_mod, "_healthcheck", lambda *a, **k: True)
+    monkeypatch.setattr(ops_mod, "_read_deploy_json", lambda: {})
+    monkeypatch.setattr(ops_mod, "_write_deploy_json", lambda d: None)
+    monkeypatch.setattr(ops_mod, "_log", lambda msg: None)
+    monkeypatch.setattr(ops_mod, "_health_token", lambda: "T")
+    monkeypatch.setattr(ops_mod, "_health_url",
+                        lambda: "http://127.0.0.1:8792/api/health")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'{"turn": {"id": 9001, "status": "queued"}}'
+
+    def fake_urlopen(req, timeout=0):               # noqa: ANN001
+        posts.append((req.full_url, req.data.decode()))
+        return _Resp()
+
+    monkeypatch.setattr(ops_mod.urllib.request, "urlopen", fake_urlopen)
+
+
+def test_upgrade_resumes_stopped_turns_and_skips_caller(monkeypatch, capsys):
+    """>>> 升级成功后被优雅停的 turn 各投一条平台续跑（mode 随原 turn、带 target、
+    前缀「【平台通知」），发起升级的会话自身跳过（其执行体还活着，再投=并行）。"""
+    posts: list = []
+    active = [{"id": 1, "session_id": "s-a", "mode": "foreground"},
+              {"id": 2, "session_id": "s-me", "mode": "background"}]
+    _patch_upgrade_to_success(monkeypatch, active=active, lingering=[], posts=posts)
+    monkeypatch.setenv("LOADN_SESSION_ID", "s-me")
+    rc = ops_mod.cmd_upgrade("v9.9.9", wait_idle=0, yes=True)
+    assert rc == ops_mod.EXIT_OK
+    assert [u for u, _ in posts] == ["http://127.0.0.1:8792/api/sessions/s-a/messages"], posts
+    body = posts[0][1]
+    assert '"mode": "foreground"' in body and "v9.9.9" in body and "【平台通知" in body
+    out = capsys.readouterr().out
+    assert "升级续跑：1/2" in out and "跳过发起升级的会话 s-me" in out
+
+
+def test_upgrade_resume_respects_mode_and_lingering(monkeypatch):
+    """>>> 未能优雅停的（lingering）不在续跑名单；background turn 续跑仍是 background。"""
+    posts: list = []
+    active = [{"id": 5, "session_id": "s-x", "mode": "background"},
+              {"id": 6, "session_id": "s-y", "mode": "foreground"}]
+    _patch_upgrade_to_success(monkeypatch, active=active,
+                              lingering=[{"id": 6, "session_id": "s-y"}], posts=posts)
+    monkeypatch.setenv("LOADN_SESSION_ID", "")
+    rc = ops_mod.cmd_upgrade("v9.9.9", wait_idle=0, yes=True)
+    assert rc == ops_mod.EXIT_OK
+    assert [u for u, _ in posts] == ["http://127.0.0.1:8792/api/sessions/s-x/messages"]
+    assert '"mode": "background"' in posts[0][1]
+
+
+def test_upgrade_no_resume_flag_posts_nothing(monkeypatch, capsys):
+    """>>> --no-resume：不投递，但点名被停 turn 让用户手动续（可见性不丢）。"""
+    posts: list = []
+    _patch_upgrade_to_success(monkeypatch, active=[{"id": 7, "session_id": "s-z"}],
+                              lingering=[], posts=posts)
+    rc = ops_mod.cmd_upgrade("v9.9.9", wait_idle=0, yes=True, resume=False)
+    assert rc == ops_mod.EXIT_OK and posts == []
+    out = capsys.readouterr().out
+    assert "--no-resume" in out and "turn 7" in out
+
+
+def test_upgrade_idle_path_resumes_nothing(monkeypatch):
+    """>>> 等 idle 等到了（没停任何 turn）：不投续跑。"""
+    posts: list = []
+    _patch_upgrade_to_success(monkeypatch, active=[], lingering=[], posts=posts)
+    monkeypatch.setattr(ops_mod, "_wait_idle", lambda *a, **k: True)
+    rc = ops_mod.cmd_upgrade("v9.9.9", wait_idle=5, yes=False)
+    assert rc == ops_mod.EXIT_OK and posts == []
+
+
+def test_resume_stopped_failure_is_visible_not_fatal(monkeypatch, capsys):
+    """>>> 投递 HTTP 500：不抛、stderr 点名让用户手动续、返回里没有它。"""
+    import urllib.error as ue
+
+    monkeypatch.setattr(ops_mod, "_health_token", lambda: "T")
+    monkeypatch.setattr(ops_mod, "_health_url",
+                        lambda: "http://127.0.0.1:8792/api/health")
+    monkeypatch.setenv("LOADN_SESSION_ID", "")
+
+    def boom(req, timeout=0):                       # noqa: ANN001
+        raise ue.HTTPError(req.full_url, 500, "boom", None, None)
+
+    monkeypatch.setattr(ops_mod.urllib.request, "urlopen", boom)
+    out = ops_mod._resume_stopped_after_upgrade([{"id": 8, "session_id": "s"}], "v9.9.9")
+    assert out == []
+    err = capsys.readouterr().err
+    assert "turn 8" in err and "HTTP 500" in err
