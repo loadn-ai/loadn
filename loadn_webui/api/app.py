@@ -325,8 +325,15 @@ async def host_guard_middleware(request: Request, call_next):
     """
     host = _norm_host(request.headers.get("host", ""))
     if not host or host not in _allowed_hosts():
-        log.warning("[W0] Host 拒绝：%r 不在白名单", request.headers.get("host"))
-        return JSONResponse({"error": "forbidden host"}, status_code=403)
+        bad = request.headers.get("host")
+        log.warning("[W0] Host 拒绝：%r 不在白名单", bad)
+        # 响应里给路标（v0.7.89）：远程按 IP/域名访问时最常见的 403——不说明白用户
+        # 只会以为服务没起来（2026-12-08 全新安装实证：容器 IP 访问只拿到 forbidden host）
+        return JSONResponse({
+            "error": "forbidden host",
+            "hint": (f"Host {bad!r} 不在白名单（防 DNS rebinding：回环 ∪ server.extra_hosts）——"
+                     "远程访问请把访问用的 IP/域名加入 config.yaml server.extra_hosts 后重启"),
+        }, status_code=403)
     return await call_next(request)
 
 

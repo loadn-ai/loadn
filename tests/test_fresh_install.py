@@ -233,3 +233,31 @@ def test_egress_hint_covers_not_listed_domain(monkeypatch):
     assert "egress_allow" in h and "enforce" in h
     monkeypatch.setattr(CONFIG.security, "egress_mode", "warn")
     assert res._egress_hint("https://example.com/x") == ""
+
+
+# ------------------------------------------------------------ ⑧ 远程访问 403 给路标
+def test_forbidden_host_response_has_hint():
+    """按 IP/域名远程访问（Host 不在白名单）的 403 必须说明加 extra_hosts——
+    此前只有 {"error":"forbidden host"}，用户以为服务没起来。"""
+    import asyncio
+
+    from loadn_webui.api.app import host_guard_middleware
+
+    class _Req:
+        headers = {"host": "10.0.0.5:18792"}
+
+    async def _call_next(_r):
+        raise AssertionError("不应放行")
+
+    resp = asyncio.run(host_guard_middleware(_Req(), _call_next))
+    assert resp.status_code == 403
+    body = json.loads(resp.body)
+    assert body["error"] == "forbidden host"
+    assert "extra_hosts" in body["hint"] and "10.0.0.5" in body["hint"]
+
+
+def test_init_template_mentions_extra_hosts_for_remote(tmp_path):
+    from loadn_webui import init_cmd
+    init_cmd.cmd_init(str(tmp_path))
+    cfg = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert "extra_hosts" in cfg and "forbidden host" in cfg
