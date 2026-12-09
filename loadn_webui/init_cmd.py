@@ -290,6 +290,7 @@ def _print_next_steps(root: Path, *, has_params: bool = False, cfg: Path | None 
     print(f"  2. 前台测试：LOADN_WEBUI_HOME={root} loadn-web serve")
     print("     浏览器打开 http://127.0.0.1:8792（本机回环 14 天内免 token；"
           "提示输入时 cat var/server_token）")
+    print("     首次打开会先让你创建管理员账号（多用户体系，密码≥8 位），之后点「新建任务」即可对话")
     print("     远程访问：server.host 改 0.0.0.0 + 访问用的 IP/域名加进 server.extra_hosts"
           "（否则 403 forbidden host）+ 浏览器输入 token")
     print(f"  3. 生产部署：sudo cp {root}/var/loadn.service"

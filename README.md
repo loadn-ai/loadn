@@ -336,6 +336,8 @@ What a fresh machine still needs to know (all of it is printed by `init`):
   frequent hosts to `egress_allow`, or set `warn` (log only).
 - **Remote access**: changing `server.host` to `0.0.0.0` requires the token (`cat var/server_token`);
   loopback is token-free for 14 days.
+- **First launch**: the UI first asks you to create an admin account (multi-user system, password ≥ 8 chars;
+  existing task data is merged into it); then click "New task" to chat.
 - **Skills**: the PyPI package ships no skills; platform skills referenced by default profiles
   (doc-export/file-parse …) are skipped as "not mounted" while the library is empty. To install a
   skill drop a directory containing `SKILL.md` into `<data root>/skills/<name>/`.

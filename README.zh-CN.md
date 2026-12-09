@@ -304,6 +304,8 @@ loadn-web init --force --base-url https://open.bigmodel.cn/api/anthropic --model
   把模型端点和常用站点追加进 `egress_allow`，或改 `warn`（只记录）。
 - **远程访问**：`server.host` 改 `0.0.0.0` 后必须带 token（`cat var/server_token`）；
   本机回环 14 天内免 token。
+- **首次打开**：浏览器进 UI 先创建管理员账号（多用户体系，密码 ≥ 8 位；已有任务数据自动归并到该账号），
+  然后点「新建任务」对话。
 - **技能库**：PyPI 包不随带 skill，角色默认引用的平台技能（doc-export/file-parse …）在技能库
   为空时按「未挂载」跳过；装技能=把含 `SKILL.md` 的目录放进 `<数据根>/skills/<name>/`。
 
