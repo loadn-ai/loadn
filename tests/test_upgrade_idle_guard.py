@@ -218,6 +218,36 @@ def test_upgrade_resumes_stopped_turns_and_skips_caller(monkeypatch, capsys):
     assert "升级续跑：1/2" in out and "跳过发起升级的会话 s-me" in out
 
 
+def test_upgrade_resume_urlencodes_non_ascii_session_id(monkeypatch, capsys):
+    """>>> 会话 id 含中文（生产 318/318 都是「日期-中文标题」形态）：续跑 URL 必须
+    百分号编码。http.client 把请求行按 ASCII 编码——裸拼中文 sid 抛 UnicodeEncodeError，
+    被「失败不致命」吞成「请手动继续」，升级续跑对全部生产会话静默失效（v0.7.89
+    发版前复核抓出；夹具原先只用 ASCII 的 "s-a"，且 fake_urlopen 不走 http.client）。"""
+    import urllib.parse as up
+
+    posts: list = []
+    sid = "20261006_0119-新任务7227"
+    _patch_upgrade_to_success(
+        monkeypatch, active=[{"id": 3, "session_id": sid, "mode": "foreground"}],
+        lingering=[], posts=posts)
+    monkeypatch.setenv("LOADN_SESSION_ID", "")
+    inner = ops_mod.urllib.request.urlopen
+
+    def ascii_like_urlopen(req, timeout=0):            # noqa: ANN001
+        req.full_url.encode("ascii")                   # http.client 的真实行为
+        return inner(req, timeout=timeout)
+
+    monkeypatch.setattr(ops_mod.urllib.request, "urlopen", ascii_like_urlopen)
+    rc = ops_mod.cmd_upgrade("v9.9.9", wait_idle=0, yes=True)
+    assert rc == ops_mod.EXIT_OK
+    assert len(posts) == 1, "中文 sid 必须真的投出去（旧代码：UnicodeEncodeError 被吞，0 投递）"
+    path = up.urlparse(posts[0][0]).path
+    assert path == f"/api/sessions/{up.quote(sid, safe='')}/messages"
+    assert up.unquote(path) == f"/api/sessions/{sid}/messages"
+    assert posts[0][0].isascii()
+    assert "升级续跑：1/1" in capsys.readouterr().out
+
+
 def test_upgrade_resume_respects_mode_and_lingering(monkeypatch):
     """>>> 未能优雅停的（lingering）不在续跑名单；background turn 续跑仍是 background。"""
     posts: list = []

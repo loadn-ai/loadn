@@ -974,6 +974,7 @@ def _resume_stopped_after_upgrade(stopped: list[dict], target: str) -> list[dict
     善后；返回投递成功的 turn。
     """
     import urllib.error
+    from urllib.parse import quote
 
     if not stopped:
         return []
@@ -988,8 +989,12 @@ def _resume_stopped_after_upgrade(stopped: list[dict], target: str) -> list[dict
             continue
         body = json.dumps({"text": text, "mode": t.get("mode") or "foreground"},
                           ensure_ascii=False).encode()
+        # 会话 id 必须百分号编码：http.client 把请求行按 ASCII 编码，裸拼含中文的
+        # sid（生产会话 id 全是「日期-中文标题」形态）抛 UnicodeEncodeError——被下面的
+        # 「失败不致命」吞成「请手动继续」，升级续跑对全部生产会话静默失效
+        # （v0.7.89 发版前复核抓出；对赌夹具原先只用 ASCII 的 "s-a"）。
         req = urllib.request.Request(
-            f"{base}/api/sessions/{t['session_id']}/messages", data=body,
+            f"{base}/api/sessions/{quote(t['session_id'], safe='')}/messages", data=body,
             method="POST", headers={"Content-Type": "application/json"})
         if tok:
             req.add_header("Authorization", f"Bearer {tok}")
