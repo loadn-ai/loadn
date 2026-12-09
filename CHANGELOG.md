@@ -5,6 +5,35 @@
 
 ## [Unreleased]
 
+- **修复：全新环境从安装到能用（2026-12-08 python:3.12-slim 容器按 README 实证）**。安装
+  （`pip install "loadn[webui]"`，37 包零 error）与 `loadn-web init` 本身顺畅，但
+  **按 init 模板注释填 OpenAI 兼容端点（`provider: openai_compat` + `/api/paas/v4`）必败**：
+  ① webui 只把 base_url/api_key 注入引擎 env、不注入 `LOADN_PROVIDER`——引擎按默认
+  Anthropic 协议打 `/v1/messages` 404；② provider 的 `_status_error` 对
+  `{"error":"<str>"}`/非 JSON 体调 `.get()`，`AttributeError` 把 404 真因盖掉。修：
+  `LoadnSpec.build_env` 一并注入 provider；anthropic/openai_compat `_status_error` 兼容
+  裸字符串/非 JSON 体并在 404/405 附「端点形态与 provider 协议是否匹配」提示。复验：
+  同一写法 8.4s 得到回复。
+  - **init 模板重写**（`loadn_webui/init_cmd.py`）：`sandbox` 按环境写（有 bwrap 才
+    `bwrap`，否则 `off`——此前固定 `bwrap`，最小安装每次启动 WARNING 降级并审计）；
+    `engines.loadn` 段给出 OpenAI 兼容 / Anthropic 形态两组写法并说明 provider 必须匹配；
+    `egress_allow` 从 `SecurityConfig` 默认渲染（不再让用户去找 pip 用户拿不到的
+    `config.yaml.example`——改为在线链接）；新参数 `--provider`（缺省按 base_url 形态猜：
+    含 `/anthropic` → anthropic，否则 openai_compat）；输出增加「检测到
+    `~/.claude/settings.json` env 块可直接复用」「技能库为空」两类提示、`git`/`chrome`
+    检测；systemd unit `WorkingDirectory` 改数据根；`下一步` 文案覆盖远程访问 token。
+  - **抓取通道**：`r fetch` 的 CDP 兜底脚本路径此前硬编码 `site-packages/scripts/`，pip
+    形态落空——改走 `_fetch_script_path()` 并显式 `sys.executable`（wheel 内文件无执行位）；
+    `_egress_hint` 补「不在白名单 + enforce」的另一半（钩子拦截/审批卡/加白名单路标）；
+    `bash_policy` 钩子拦截 `curl` 白名单外域名时指路 `"$LOADN_CLI" r fetch`。
+  - **噪音/误导**：角色默认引用的 7 个平台技能在技能库为空时由逐条 WARNING 改一条 INFO；
+    新会话 `sessions.engine` 写配置默认（此前落列默认 `claude`，API/UI 在首条消息前显示假引擎）。
+  - `config.yaml.example` 补 `engines.loadn` 段与字段说明；README 中英「完整平台」补 init
+    一步到位写法与沙箱/出口白名单/远程访问/技能库四件事。
+  - 对赌：`tests/test_fresh_install.py` 19 例（provider 注入、三形态错误体、CDP argv、
+    sandbox 随 bwrap、模板两写法/白名单同源/无本地 example 引用、`guess_provider`、
+    参数渲染为合法 YAML、未知技能单条 INFO、会话 engine 列、钩子文案路标、egress hint 两半）。
+
 - **修复：升级后被优雅停的任务没人续**（用户：「现在更新后，任务就不会继续了，
   比如会话 20261130_1659-9d43」）。`upgrade` 的 3.5 步把活跃 turn 走平台 stop 通道
   优雅停成 `stopped` 之后，就只剩前端一个「继续」按钮——v0.7.88 发版实证：另一会话

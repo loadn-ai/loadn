@@ -325,7 +325,10 @@ def check_command(cmd: str, *, source: str = "cli") -> Decision:
             for u in urls:
                 if not _host_allowed(u, allow):
                     d = Decision(ACTION_BLOCK,
-                                 f"{name} 目标域不在出口白名单: {u}", matched=u)
+                                 f"{name} 目标域不在出口白名单: {u}——改走 server 侧抓取"
+                                 f"通道 \"$LOADN_CLI\" r fetch <url>；要把该域加入直连白名单："
+                                 f"config.yaml security.egress_allow（改后重启生效）",
+                                 matched=u)
                     _audit_decision(d, cmd, source)
                     return d
 

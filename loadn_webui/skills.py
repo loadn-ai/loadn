@@ -673,11 +673,12 @@ def mount(ws: Path, names: list[str]) -> list[str]:
     target = ws / ".claude" / "skills"
     target.mkdir(parents=True, exist_ok=True)
     mounted = []
+    unknown: list[str] = []
     for name in names:
         src = skill_dir(name)
         if src is None:
-            log.warning("挂载跳过未知 skill：%s", name)
-            continue
+            unknown.append(name)       # 角色默认引用的平台技能在全新安装里不存在（库为空）
+            continue                   # ——不是故障，循环后一条 info 汇总（v0.7.89：此前每条 WARNING）
         dst = target / name
         if (src / DISABLED_FILE).exists():        # 禁用：不留挂载点（幂等清旧链接）
             log.info("挂载跳过已禁用 skill：%s", name)
@@ -696,6 +697,9 @@ def mount(ws: Path, names: list[str]) -> list[str]:
             mounted.append(name)
         except OSError as e:
             log.error("symlink skill 失败 %s: %s", name, e)
+    if unknown:
+        log.info("挂载跳过 %d 个未知 skill（本安装技能库未带，宪法按实际挂载渲染）：%s",
+                 len(unknown), "、".join(unknown))
     return mounted
 
 

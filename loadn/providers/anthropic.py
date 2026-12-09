@@ -491,14 +491,26 @@ def _dump_body(body: dict, tag: str) -> None:
 
 
 def _status_error(resp: httpx.Response, raw: bytes) -> httpx.HTTPStatusError:
-    """非 200 统一转 HTTPStatusError，body 里的 error.message 提出来做错误文本。"""
+    """非 200 统一转 HTTPStatusError，body 里的 error.message 提出来做错误文本。
+
+    error 可能是 dict（Anthropic 形态 {"error":{"message"}}）也可能是裸字符串
+    （网关 404/反向代理 {"error":"Not Found"}）或整段非 JSON 文本——裸字符串
+    上调 .get 会把真实原因（HTTP 404 协议/路径不匹配）盖成 AttributeError
+    （2026-12-08 全新安装实证：按模板填 OpenAI 兼容端点却被 Anthropic 协议打）。"""
     text = raw[:500].decode("utf-8", "replace")
     detail = text
     parsed = _loads(text)
-    if parsed.get("error"):
-        detail = parsed["error"].get("message") or text
+    err = parsed.get("error")
+    if isinstance(err, dict):
+        detail = err.get("message") or text
+    elif isinstance(err, str) and err:
+        detail = err
+    hint = ""
+    if resp.status_code == 404:
+        hint = ("（404：base_url 路径与 provider 协议不匹配？Anthropic 形态端点应形如 "
+                "https://host/api/anthropic；OpenAI 兼容端点 /v4 或 /v1 需 provider: openai_compat）")
     return httpx.HTTPStatusError(
-        f"HTTP {resp.status_code}: {detail}",
+        f"HTTP {resp.status_code}: {detail}{hint}",
         request=resp.request, response=resp,
     )
 

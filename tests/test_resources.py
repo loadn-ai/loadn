@@ -789,4 +789,6 @@ async def test_fetch_degraded_payload_and_hint(http_log, monkeypatch, tmp_path):
     # 白名单提示：github.com 在 egress_allow → note 带直连提示
     assert "白名单" in resources._egress_hint("https://github.com/FinHackCN/finhack")
     assert "白名单" in resources._egress_hint("https://raw.githubusercontent.com/a/b")
-    assert resources._egress_hint("https://example.com/x") == ""
+    # 不在白名单（v0.7.89 补另一半）：不再空提示——给 enforce 拦截语义与加白名单路标
+    h = resources._egress_hint("https://example.com/x")
+    assert "curl 直连" not in h and "egress_allow" in h

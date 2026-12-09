@@ -903,6 +903,9 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--api-key", default="",
                         help="LLM 密钥（engines.loadn.api_key → LOADN_API_KEY；"
                              "仅私有机器使用——config.yaml 为明文）")
+    p_init.add_argument("--provider", default="",
+                        help="端点协议：openai_compat | anthropic（缺省按 --base-url 形态猜："
+                             "含 /anthropic → anthropic，否则 openai_compat；写错=用错协议打端点）")
 
     p_t = sub.add_parser("token", help="API token 管理（W0）")
     p_t.add_argument("action", choices=["show", "rotate"])
@@ -1023,7 +1026,8 @@ def main(argv: list[str] | None = None) -> int:
         return init_cmd.cmd_init(args.path, force=args.force,
                                   model=getattr(args, "model", "") or "",
                                   base_url=getattr(args, "base_url", "") or "",
-                                  api_key=getattr(args, "api_key", "") or "")
+                                  api_key=getattr(args, "api_key", "") or "",
+                                  provider=getattr(args, "provider", "") or "")
     if args.cmd == "backup":
         from . import backup as backup_mod
         if args.bkcmd == "run":

@@ -25,12 +25,20 @@ claude:
 # engine 字段覆盖。opencode_provider 是 opencode -m <provider>/<model> 前缀。
 # no_compact 控制 hahaness 内压：null=自动（profile 设 rotate 则禁内压）。
 engines:
-  default: claude
+  default: loadn          # pip 安装形态用自研 loadn 引擎（无需 claude CLI）；claude 需另装 CLI
   opencode_provider: zai
   no_compact: null
   claude: {}              # {bin, model, provider, extra_args}
   hahaness: {}            # bin 留空 = python -m hahaness（repo 内包）
   opencode: {}
+  loadn:                  # 自研引擎：端点/密钥经 env（LOADN_PROVIDER/BASE_URL/API_KEY）注入子进程
+    # provider 必须与端点形态匹配：openai_compat（/v1、/api/paas/v4 …）| anthropic（/api/anthropic、api.anthropic.com）
+    # provider: openai_compat
+    # model: glm-4.6
+    # base_url: https://open.bigmodel.cn/api/paas/v4
+    # api_key: YOUR_KEY_HERE
+    # bin: /path/to/loadn       # 留空 = PATH 上的 loadn 或本 venv 同目录的 loadn
+    # extra_args: []            # 追加 CLI 参数
 
 run:
   max_concurrent_turns: 3       # 同时在跑的 claude 进程上限（订阅并发保护）

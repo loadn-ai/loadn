@@ -51,8 +51,13 @@ class LoadnSpec(EngineSpec):
         # R1 起 clearenv 白名单的起点：不再注入 PYTHONPATH hack。
         # init 批：config.yaml engines.loadn 端点/密钥 → 引擎 env（provider_
         # config 环境层优先级高于进程继承——config.yaml 配置真正生效）。
+        # provider 一并注入（v0.7.89 修：此前只注入 base_url/api_key，init 模板
+        # 推荐的 `provider: openai_compat` 写了等于没写——引擎按默认 anthropic
+        # 协议打 /api/paas/v4 端点 404；2026-12-08 全新安装实证）。
         env = {}
         e = CONFIG.engines.loadn
+        if e.provider:
+            env["LOADN_PROVIDER"] = e.provider
         if e.base_url:
             env["LOADN_BASE_URL"] = e.base_url
         if e.api_key:

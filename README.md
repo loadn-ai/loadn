@@ -315,6 +315,31 @@ loadn-web init            # data root + config.yaml template + access token
 loadn-web serve           # http://127.0.0.1:8792 — interactive API docs at /docs
 ```
 
+`init` can write the endpoint into `config.yaml` in one go (otherwise fill `engines.loadn`
+from the commented template):
+
+```bash
+# OpenAI-compatible endpoint (GLM /api/paas/v4, DeepSeek /v1, local vLLM …) — provider guessed from the URL shape
+loadn-web init --force --base-url https://open.bigmodel.cn/api/paas/v4 --model glm-4.6 --api-key <KEY>
+# Anthropic-shaped endpoint — a path containing /anthropic implies provider: anthropic (or pass --provider)
+loadn-web init --force --base-url https://open.bigmodel.cn/api/anthropic --model glm-5.4 --api-key <KEY>
+```
+
+What a fresh machine still needs to know (all of it is printed by `init`):
+
+- **Sandbox**: `security.sandbox: bwrap` is written only when `bwrap` is present; on a minimal
+  Debian/Ubuntu it is `off` (engine runs directly, no filesystem isolation) — install
+  `bubblewrap` and switch back to `bwrap`.
+- **Egress allow-list**: default `security.egress_mode: enforce` — the agent visiting a host outside
+  the list (13 domains in the template) raises an approval card (approve = pass), while `curl`
+  from the agent side is blocked by the hook and pointed at `r fetch`. Add your model endpoint and
+  frequent hosts to `egress_allow`, or set `warn` (log only).
+- **Remote access**: changing `server.host` to `0.0.0.0` requires the token (`cat var/server_token`);
+  loopback is token-free for 14 days.
+- **Skills**: the PyPI package ships no skills; platform skills referenced by default profiles
+  (doc-export/file-parse …) are skipped as "not mounted" while the library is empty. To install a
+  skill drop a directory containing `SKILL.md` into `<data root>/skills/<name>/`.
+
 From source with the full web UI: `git clone
 https://github.com/loadn-ai/loadn && cd loadn && pip install -e ".[webui]"`
 then `(cd ui && npm ci && npm run build)`.

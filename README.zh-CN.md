@@ -286,6 +286,27 @@ loadn-web init            # 数据根 + config.yaml 模板 + 访问 token
 loadn-web serve           # http://127.0.0.1:8792 —— /docs 有交互式 API 文档
 ```
 
+`init` 可以一步把端点写进 `config.yaml`（否则按模板注释手填 `engines.loadn` 段）：
+
+```bash
+# OpenAI 兼容端点（GLM /api/paas/v4、DeepSeek /v1、本地 vLLM …）——provider 按端点形态自动猜
+loadn-web init --force --base-url https://open.bigmodel.cn/api/paas/v4 --model glm-4.6 --api-key <KEY>
+# Anthropic 形态端点——路径含 /anthropic 自动猜 provider: anthropic（也可显式 --provider）
+loadn-web init --force --base-url https://open.bigmodel.cn/api/anthropic --model glm-5.4 --api-key <KEY>
+```
+
+全新机器上还需要知道的几件事（`init` 输出里都有提示）：
+
+- **沙箱**：检测到 `bwrap` 才写 `security.sandbox: bwrap`；Debian/Ubuntu 最小安装没有它时写
+  `off`（引擎直跑，本机文件不隔离）——`apt install bubblewrap` 后改回 `bwrap`。
+- **出口白名单**：出厂 `security.egress_mode: enforce`——agent 访问白名单（模板里 13 个域）
+  之外的网站会在界面弹审批卡（批准即放行），agent 侧 `curl` 则被钩子拦下并指路 `r fetch`。
+  把模型端点和常用站点追加进 `egress_allow`，或改 `warn`（只记录）。
+- **远程访问**：`server.host` 改 `0.0.0.0` 后必须带 token（`cat var/server_token`）；
+  本机回环 14 天内免 token。
+- **技能库**：PyPI 包不随带 skill，角色默认引用的平台技能（doc-export/file-parse …）在技能库
+  为空时按「未挂载」跳过；装技能=把含 `SKILL.md` 的目录放进 `<数据根>/skills/<name>/`。
+
 从源码跑完整 Web UI：`git clone
 https://github.com/loadn-ai/loadn && cd loadn && pip install -e ".[webui]"`，
 再 `(cd ui && npm ci && npm run build)`。

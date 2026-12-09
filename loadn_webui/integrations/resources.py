@@ -1048,13 +1048,22 @@ async def _fetch_via_cdp(url: str, *, wait: float, html_out: Path) -> str:
     html_out 落盘渲染 HTML；返回 page title。失败抛 RuntimeError（带 reason）。
     """
     import os
+    import sys
     env = dict(os.environ)
     r = _res()
     env["LOADN_CDP_URL"] = r.cdp_url                                     # 配置单一真源（沙箱 Chrome）
     env["LOADN_CDP_TOKEN"] = _sec("sandbox_api_key")                     # /cdp 需 Bearer；9222 留空
     env["LOADN_WEBUI_HOME"] = str(PATHS["root"])
+    # 脚本路径走 _fetch_script_path（源码树 scripts/ 优先、wheel 包内 loadn_webui/scripts/
+    # 兜底）——此前硬编码 parent.parent.parent/scripts/ 在 pip 形态落空（2026-12-08 全新
+    # 安装实证：`r fetch` 的 CDP 兜底报 No such file: site-packages/scripts/fetch_page.py）；
+    # 解释器显式用 sys.executable——wheel 内文件无执行位，直接 exec 脚本会 EACCES。
+    from ..workspace import _fetch_script_path
+    script = _fetch_script_path()
+    if not script.exists():
+        raise RuntimeError("CDP 渲染脚本缺失（scripts/fetch_page.py 未随包安装）")
     proc = await asyncio.create_subprocess_exec(
-        str(Path(__file__).resolve().parent.parent.parent / "scripts" / "fetch_page.py"),
+        sys.executable, str(script),
         url, "--wait", str(wait), "--html-out", str(html_out),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
     try:
@@ -1103,6 +1112,17 @@ def _egress_hint(url: str) -> str:
     for d in allow:
         if host == d or host.endswith("." + d):
             return "；该域在出口直连白名单，可用 curl 直连重试"
+    # 不在白名单（v0.7.89 补另一半）：agent 侧 curl 会被 bash_policy 钩子 fail-closed
+    # 拦下、沙箱内流量经出口代理 ask 挂起——不说清楚 agent 只会「三条路都不通」
+    # （2026-12-08 全新安装实证）。
+    try:
+        mode = str(getattr(CONFIG.security, "egress_mode", "") or "")
+    except Exception:  # noqa: BLE001
+        mode = ""
+    if mode == "enforce":
+        return ("；该域不在出口白名单（security.egress_allow）且 egress_mode=enforce："
+                "agent 侧 curl 会被钩子拦截、沙箱流量会弹审批卡——请用户在审批卡批准，"
+                "或把常用域加入 config.yaml security.egress_allow / 改 egress_mode: warn")
     return ""
 
 

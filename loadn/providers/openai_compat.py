@@ -377,8 +377,12 @@ def _status_error(resp: httpx.Response, raw: bytes) -> httpx.HTTPStatusError:
     if parsed.get("error"):
         err = parsed["error"]
         detail = err.get("message") if isinstance(err, dict) else str(err)
+    hint = ""
+    if resp.status_code in (404, 405):
+        hint = ("（OpenAI 兼容端点应形如 https://host/v1 或 /api/paas/v4，"
+                "引擎自动追加 /chat/completions；Anthropic 原生端点 /api/anthropic 需 provider: anthropic）")
     return httpx.HTTPStatusError(
-        f"HTTP {resp.status_code}: {detail or text}",
+        f"HTTP {resp.status_code}: {detail or text}{hint}",
         request=resp.request, response=resp,
     )
 
