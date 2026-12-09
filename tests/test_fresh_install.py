@@ -213,6 +213,59 @@ def test_create_session_writes_configured_default_engine():
     assert row["engine"] == CONFIG.engines.default   # init 模板 default: loadn；测试树无 config=claude
 
 
+def test_create_session_session_id_follows_engine_domain(monkeypatch):
+    """engine 列写真引擎后会话 id 占位必须跟引擎 id 域走（CI 450e691 四 job 同一例红）：
+    uuid 域（claude/loadn）fresh `--session-id` 用的就是建会话时的 uuid；"any" 域
+    （opencode ses_… 引擎自建）写空串——此前一律写 uuid4，opencode 会话不再经
+    _align_engine 清占位，fast-fail 无 result 路径把假 id 留在 sessions/turns 行。"""
+    import dataclasses
+    import uuid as uuid_mod
+
+    from loadn_webui import db as db_mod
+    from loadn_webui import profile as profile_mod
+    from loadn_webui import workspace as ws_mod
+    base = profile_mod.get("assistant") or profile_mod.auto_match("hi")
+
+    monkeypatch.setattr(CONFIG.engines, "default", "opencode")
+    sid, _ = ws_mod.create_session("fresh-any-domain", base, [], None)
+    with db_mod.conn() as c:
+        row = db_mod.get_session(c, sid)
+    assert row["engine"] == "opencode"
+    assert row["session_fresh"] == 1
+    assert row["claude_session_id"] == ""          # any 域：空串起步，引擎自建 ses_…
+
+    monkeypatch.setattr(CONFIG.engines, "default", "loadn")
+    sid2, _ = ws_mod.create_session("fresh-uuid-domain", base, [], None)
+    with db_mod.conn() as c:
+        row2 = db_mod.get_session(c, sid2)
+    assert row2["engine"] == "loadn"
+    assert uuid_mod.UUID(row2["claude_session_id"]).version == 4   # uuid 域：真 --session-id
+
+    monkeypatch.setattr(CONFIG.engines, "default", "claude")
+    sid3, _ = ws_mod.create_session("fresh-bogus-engine", dataclasses.replace(base, engine="nope"), [], None)
+    with db_mod.conn() as c:
+        row3 = db_mod.get_session(c, sid3)
+    assert row3["engine"] == "claude"               # 未知名与 engines.resolve 同口径回落 claude
+    assert uuid_mod.UUID(row3["claude_session_id"]).version == 4
+
+
+def test_create_session_engine_follows_profile_engine(monkeypatch):
+    """profile.engine > config 默认（与 _run_turn 的 resolve 口径一致）：角色指定引擎时
+    首条消息前 engine 列就是该引擎，而非配置默认。"""
+    import dataclasses
+
+    from loadn_webui import db as db_mod
+    from loadn_webui import profile as profile_mod
+    from loadn_webui import workspace as ws_mod
+    monkeypatch.setattr(CONFIG.engines, "default", "claude")
+    base = profile_mod.get("assistant") or profile_mod.auto_match("hi")
+    sid, _ = ws_mod.create_session("fresh-profile-engine", dataclasses.replace(base, engine="opencode"), [], None)
+    with db_mod.conn() as c:
+        row = db_mod.get_session(c, sid)
+    assert row["engine"] == "opencode"
+    assert row["claude_session_id"] == ""
+
+
 # ------------------------------------------------------------ ⑦ 拦截文案给路标
 def test_policy_block_message_points_to_fetch_channel(tmp_path, monkeypatch):
     from loadn_webui.security import policy as pol

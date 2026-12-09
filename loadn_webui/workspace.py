@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from . import engines as engines_mod
 from . import profile as profile_mod
 from . import skills as skills_mod
 from .config import CODE_ROOT, CONFIG, PATHS
@@ -606,6 +607,21 @@ def _next_task_slot(proj_ws: Path, title: str) -> Path:
     return ws
 
 
+def _initial_engine_and_session_id(prof: profile_mod.Profile) -> tuple[str, str]:
+    """新会话行的 (engine, claude_session_id) 初值——首条消息前 API/UI 看到的就是真引擎。
+
+    engine 与 engine._run_turn 同一口径：engines.resolve(profile.engine)（profile.engine >
+    config 默认；未知名回落 claude）。此前落列默认 'claude'，全新安装（默认 loadn）首条
+    消息前显示假引擎。会话 id 按引擎 id 域（EngineSpec.session_id_domain）：uuid 域
+    （claude/loadn）fresh 的 ``--session-id`` 用的就是这个 id → 写新 uuid；"any" 域
+    （opencode：ses_<hex> 引擎自建、fresh 不传 id）→ 写空串。v0.7.89 教训：engine 列
+    直接写配置默认后 opencode 会话不再经 _align_engine 清占位，uuid 占位在 fast-fail
+    等无 result 的路径永久残留（test_e2e_opencode::fastfail 对赌）。
+    """
+    spec = engines_mod.resolve(prof.engine)
+    return spec.name, (str(uuid.uuid4()) if spec.session_id_domain == "uuid" else "")
+
+
 def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | None,
                    session_mcp: dict | None = None, *,
                    project_id: str | None = None) -> tuple[str, Path]:
@@ -625,6 +641,7 @@ def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | No
     raw_title = (title or "").strip()
     title = raw_title or _dt.now().strftime("%m月%d日 %H:%M")
     dir_slug_arg = raw_title   # 空 = 目录免词
+    eng, sid0 = _initial_engine_and_session_id(prof)
     if project_id:
         with db_mod.conn() as c:
             proj = db_mod.get_project(c, project_id)
@@ -657,8 +674,8 @@ def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | No
         with db_mod.conn() as c:
             db_mod.create_session(
                 c, id=sid, title=title, profile=prof.name,
-                claude_session_id=str(uuid.uuid4()), session_fresh=1,
-                engine=CONFIG.engines.default,     # 列默认 'claude' 是历史值——按配置写实际引擎
+                claude_session_id=sid0, session_fresh=1,
+                engine=eng,
                 workspace=str(ws), project_id=project_id,
                 plan_mode=CONFIG.plan.default_mode,     # rev25：所有建会话入口默认同档
                 skills_json=json.dumps(
@@ -674,9 +691,9 @@ def create_session(title: str, prof: profile_mod.Profile, skills: list[str] | No
     ws = scaffold(sid, title, prof, skill_names, session_mcp)
     with db_mod.conn() as c:
         db_mod.create_session(
-            c, id=sid, title=title, profile=prof.name, claude_session_id=str(uuid.uuid4()),
+            c, id=sid, title=title, profile=prof.name, claude_session_id=sid0,
             session_fresh=1, workspace=str(ws),
-            engine=CONFIG.engines.default,         # 同上：首条消息前 API/UI 看到的就是真引擎
+            engine=eng,
             plan_mode=CONFIG.plan.default_mode,         # rev25：Web/调度/webhook/渠道入口统一
             skills_json=json.dumps(skill_names, ensure_ascii=False),
             mcp_json=json.dumps(session_mcp or {}, ensure_ascii=False))

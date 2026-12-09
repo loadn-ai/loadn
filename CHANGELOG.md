@@ -27,12 +27,19 @@
     `_egress_hint` 补「不在白名单 + enforce」的另一半（钩子拦截/审批卡/加白名单路标）；
     `bash_policy` 钩子拦截 `curl` 白名单外域名时指路 `"$LOADN_CLI" r fetch`。
   - **噪音/误导**：角色默认引用的 7 个平台技能在技能库为空时由逐条 WARNING 改一条 INFO；
-    新会话 `sessions.engine` 写配置默认（此前落列默认 `claude`，API/UI 在首条消息前显示假引擎）。
+    新会话 `sessions.engine` 写首条消息实际会用的引擎（`engines.resolve(profile.engine)`：
+    profile.engine > 配置默认；此前落列默认 `claude`，API/UI 在首条消息前显示假引擎）。
+    **随行修正**：会话 id 占位按引擎 id 域写——uuid 域（claude/loadn）写新 uuid（fresh
+    `--session-id` 用的就是它），"any" 域（opencode `ses_…` 引擎自建）写空串。此前一律
+    写 uuid4，靠首条消息 `_align_engine` 的引擎切换顺手清掉；engine 列写真引擎后 opencode
+    不再切换，uuid 占位在 fast-fail 等**无 result 的路径永久留在 sessions/turns 行**
+    （CI 四 job 同一例 `test_e2e_opencode::test_fastfail_direct_error_no_rotation` 红）。
   - `config.yaml.example` 补 `engines.loadn` 段与字段说明；README 中英「完整平台」补 init
     一步到位写法与沙箱/出口白名单/远程访问/技能库四件事。
-  - 对赌：`tests/test_fresh_install.py` 19 例（provider 注入、三形态错误体、CDP argv、
+  - 对赌：`tests/test_fresh_install.py` 23 例（provider 注入、三形态错误体、CDP argv、
     sandbox 随 bwrap、模板两写法/白名单同源/无本地 example 引用、`guess_provider`、
-    参数渲染为合法 YAML、未知技能单条 INFO、会话 engine 列、钩子文案路标、egress hint 两半）。
+    参数渲染为合法 YAML、未知技能单条 INFO、会话 engine 列 + 会话 id 按引擎域 +
+    profile.engine 优先、钩子文案路标、egress hint 两半、远程 403 hint）。
 
 - **修复：升级后被优雅停的任务没人续**（用户：「现在更新后，任务就不会继续了，
   比如会话 20261130_1659-9d43」）。`upgrade` 的 3.5 步把活跃 turn 走平台 stop 通道
