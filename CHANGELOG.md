@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.7.89] - 2026-12-09
+
 - **修复：全新环境从安装到能用（2026-12-08 python:3.12-slim 容器按 README 实证）**。安装
   （`pip install "loadn[webui]"`，37 包零 error）与 `loadn-web init` 本身顺畅，但
   **按 init 模板注释填 OpenAI 兼容端点（`provider: openai_compat` + `/api/paas/v4`）必败**：
