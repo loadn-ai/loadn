@@ -230,7 +230,11 @@ async def test_fire_message_steers_running_turn(client, ws_root, tmp_path, monke
     sid = r.json()["session"]["id"]
     fake = ws_root / sid / ".fake"
     fake.mkdir(parents=True, exist_ok=True)
-    (fake / "tools").write_text('{"name": "Bash", "input": {"command": "sleep 3"}}')
+    # 工具时长=「turn 仍在运行」的窗口：慢机上「工具块出现 → tick」之间 turn 若已
+    # 收尾（closing/离场）会回落 submit 排新 turn——与下方 tick 处所述同一条
+    # assert 2 == 1 的另一种成因（CI annotations 只有首行，分不清）。3s → 10s
+    # 放大窗口；后半段等终态的上限 30s 仍够。
+    (fake / "tools").write_text('{"name": "Bash", "input": {"command": "sleep 10"}}')
 
     r = await client.post(f"/api/sessions/{sid}/messages", json={"text": "跑着"})
     tid = r.json()["turn"]["id"]
@@ -248,7 +252,19 @@ async def test_fire_message_steers_running_turn(client, ws_root, tmp_path, monke
     with db_mod.conn() as c:
         jid = db_mod.create_job(c, session_id=sid, label="比赛开赛", prompt="参赛",
                                 due_at=iso(), max_fires=1)
-    assert await Scheduler(ENGINE).tick() == 1
+    # tick() 的返回值是「全共享库本轮触发数」——别的用例留在库里的到期 job 会被
+    # 同一轮一起触发（2026-12-09 CI webui job 红：assert 2 == 1；本地造一个外来
+    # 到期 job 即复现同签名同断言行——test_goal_contract 恢复后留下的 */15 cron
+    # job 在刻钟边界到期即此形态），而插话本身是成功的。只断言本 job 自己的
+    # 结算 + 插话确实进了运行中的 turn。
+    assert await Scheduler(ENGINE).tick() >= 1
+    with db_mod.conn() as c:
+        job = db_mod.get_job(c, jid)
+    assert job["fires"] == 1 and job["status"] == "done", dict(job)
+    at = ENGINE.active.get(tid)
+    assert at is not None and any("比赛开赛" in (s.get("text") or "")
+                                  for s in at.steers), \
+        "本 job 必须以插话注入运行中的 turn（文本是 _WRAP 包装后的唤醒词，含 label）"
     steer_file = ws_root / sid / f".steer.{sid}.jsonl"
     # 三轮修后 turn 终态会清 steer 文件（消费完防无限累积）——慢时序下
     # 文件可能已被 _finish 清理；存在时必须含插话（未消费不清）
@@ -270,10 +286,12 @@ async def test_fire_message_steers_running_turn(client, ws_root, tmp_path, monke
         await asyncio.sleep(0.3)
     with db_mod.conn() as c:
         db_mod.update_job(c, jid, status="active", due_at=iso(), fires=0)
-    assert await Scheduler(ENGINE).tick() == 1
+    assert await Scheduler(ENGINE).tick() >= 1       # 计数含别人的到期 job，见上
     with db_mod.conn() as c:
+        job = db_mod.get_job(c, jid)
         n_turns = len(c.execute(
             "SELECT id FROM turns WHERE session_id=?", (sid,)).fetchall())
+    assert job["fires"] == 1 and job["status"] == "done", dict(job)
     assert n_turns >= 2                              # 排队路径生效
 
 

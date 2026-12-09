@@ -129,6 +129,11 @@ async def test_await_gate_pauses_and_resumes(client):
         assert db_mod.kv_get(c, f"awaitjobs:{sid}") is None     # 账清
     # 无账再调 → 0（幂等）
     assert resume_await_jobs(sid) == 0
+    # 不把活的 */15 cron job 留在共享库：下一刻钟边界一到，任何后来者的 tick()
+    # 都会把它同轮触发（2026-12-09 CI webui job：test_scheduler 撞车测试的
+    # assert 2 == 1 与此形态吻合）。恢复语义已在上面断言完，这里收尾。
+    with db_mod.conn() as c:
+        db_mod.update_job(c, jid, status="paused")
 
 
 async def test_await_gate_no_active_jobs(client):
