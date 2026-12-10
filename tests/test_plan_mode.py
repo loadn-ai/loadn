@@ -75,7 +75,7 @@ def test_parse_plan_block_ok():
     p = _parse_plan_block(c)
     assert p["goal"] == "查A并写报告"
     assert p["steps"] == ["搜资料", "写报告"]
-    assert p["questions"] == ["报告语言？"]
+    assert p["questions"] == [{"q": "报告语言？", "options": [], "default": None}]
 
 
 def test_parse_plan_block_tolerant():
@@ -84,6 +84,41 @@ def test_parse_plan_block_tolerant():
     assert _parse_plan_block("```plan\n{bad json}\n```") is None
     p = _parse_plan_block('```plan\n{"goal": "g"}\n```')
     assert p == {"goal": "g", "steps": [], "files": [], "risks": [], "questions": []}
+
+
+def test_parse_plan_block_questions_v2():
+    """questions v2（选项批）：dict 问题归一为 {q, options, default}；
+    别名键（question/choices/默认）接住；default 下标/选项原文/前缀都认；
+    越界/坏类型→None；超过 5 个按收割上限截断（与提示词「最多 5 个」同源）。"""
+    c = ('```plan\n{"goal": "g", "questions": ['
+         '{"q": "存储用哪个？", "options": ["SQLite（零配置）", "Postgres（要装服务）"], "default": 0}, '
+         '{"question": "部署到哪？", "choices": ["本机", "云上"], "默认": "云上"}, '
+         '{"prompt": "目标库库名？", "options": ["主库", "备库"], "default": "备库"}, '
+         '{"q": "越界下标", "options": ["A"], "default": 5}, '
+         '{"q": "坏默认类型", "options": ["A"], "default": true}, '
+         '"第 6 个被截断", '
+         '{"q": "第 7 个也被截断"}]}\n```')
+    p = _parse_plan_block(c)
+    qs = p["questions"]
+    assert qs[0] == {"q": "存储用哪个？", "options": ["SQLite（零配置）", "Postgres（要装服务）"], "default": 0}
+    assert qs[1] == {"q": "部署到哪？", "options": ["本机", "云上"], "default": 1}   # 默认=选项原文
+    assert qs[2] == {"q": "目标库库名？", "options": ["主库", "备库"], "default": 1}  # default=选项原文
+    assert qs[3]["default"] is None and qs[4]["default"] is None                    # 越界/坏类型
+    assert len(qs) == 5                                                             # 收割上限 5
+
+
+def test_parse_plan_block_questions_plain_and_broken():
+    """旧格式纯字符串兼容 + 无 q 的残缺项剔除。"""
+    p = _parse_plan_block('```plan\n{"questions": ["纯文本开放问题", {"options": ["没有问题文本"]}]}\n```')
+    assert p["questions"] == [{"q": "纯文本开放问题", "options": [], "default": None}]
+
+
+def test_plan_prompt_mentions_options():
+    """规划提示词要求 questions 给选项+标默认（选项批的提示侧纪律）。"""
+    from loadn_webui.engine import _PLAN_PROMPT_TMPL
+    assert '"questions"' in _PLAN_PROMPT_TMPL and '"options"' in _PLAN_PROMPT_TMPL
+    assert '"default"' in _PLAN_PROMPT_TMPL and "下标" in _PLAN_PROMPT_TMPL
+    assert "开放问题要给选项" in _PLAN_PROMPT_TMPL
 
 
 def test_should_trigger_matrix(client):
@@ -179,6 +214,63 @@ async def test_decide_abort_and_404(client, eng):
     with db_mod.conn() as c:
         assert db_mod.kv_get(c, f"plan:{sid}") is None
         assert db_mod.kv_get(c, f"todos:{sid}") is None           # 不投执行
+
+
+async def test_decide_answers_options_and_defaults(client, eng):
+    """提问答复（选项批）：用户答复优先；未答复但标了默认 → 自动应用默认项；
+    无默认的开放问题回落「按计划执行」平台裁决；旧 kv 纯字符串问题兼容。"""
+    sid = await _mk_session(client)
+    plan = {"goal": "g", "steps": ["做"], "files": [], "risks": [],
+            "questions": [
+                {"q": "存储用哪个？", "options": ["SQLite", "Postgres"], "default": 0},
+                {"q": "库名？", "options": ["主库", "备库"], "default": None},
+                "部署到哪台机器？"],
+            "task": "搭服务", "turn_id": 1, "revision": 1}
+    with db_mod.conn() as c:
+        db_mod.kv_set(c, f"plan:{sid}", json.dumps(plan, ensure_ascii=False))
+    r = await client.post(f"/api/sessions/{sid}/plan/decide",
+                          json={"action": "approve",
+                                "answers": ["Postgres", "", ""]})   # 只答第一题
+    assert r.status_code == 200
+    with db_mod.conn() as c:
+        msg = c.execute(
+            "SELECT content FROM messages WHERE session_id=? AND role='user'"
+            " ORDER BY id DESC LIMIT 1", (sid,)).fetchone()["content"]
+    assert "问：存储用哪个？\n答：Postgres" in msg                  # 用户答复原样
+    assert "问：库名？\n答：（应用计划默认项）" not in msg            # 无默认不瞎填
+    assert "问：库名？" not in msg                                  # 落平台裁决行
+    assert "其余问题未特别答复" in msg and "库名？；部署到哪台机器？" in msg
+    await _wait_turn_done(sid)
+
+    sid2 = await _mk_session(client)
+    with db_mod.conn() as c:
+        db_mod.kv_set(c, f"plan:{sid2}", json.dumps(plan, ensure_ascii=False))
+    r = await client.post(f"/api/sessions/{sid2}/plan/decide",
+                          json={"action": "approve"})               # 全不答
+    assert r.status_code == 200
+    with db_mod.conn() as c:
+        msg = c.execute(
+            "SELECT content FROM messages WHERE session_id=? AND role='user'"
+            " ORDER BY id DESC LIMIT 1", (sid2,)).fetchone()["content"]
+    assert "问：存储用哪个？\n答：SQLite（应用计划默认项）" in msg     # 默认项自动应用
+    assert "问：库名？" not in msg                                  # 无默认 → 平台裁决
+    assert "部署到哪台机器？" in msg
+    await _wait_turn_done(sid2)
+
+    sid3 = await _mk_session(client)                               # 旧 kv 纯字符串
+    legacy = {"goal": "g", "steps": [], "files": [], "risks": [],
+              "questions": ["旧格式问题？"], "task": "t", "turn_id": 1, "revision": 1}
+    with db_mod.conn() as c:
+        db_mod.kv_set(c, f"plan:{sid3}", json.dumps(legacy, ensure_ascii=False))
+    r = await client.post(f"/api/sessions/{sid3}/plan/decide",
+                          json={"action": "approve", "answers": {"旧格式问题？": "自定义答"}})
+    assert r.status_code == 200
+    with db_mod.conn() as c:
+        msg = c.execute(
+            "SELECT content FROM messages WHERE session_id=? AND role='user'"
+            " ORDER BY id DESC LIMIT 1", (sid3,)).fetchone()["content"]
+    assert "问：旧格式问题？\n答：自定义答" in msg
+    await _wait_turn_done(sid3)
 
 
 async def test_harvest_plan_block_and_fallback(client, eng):

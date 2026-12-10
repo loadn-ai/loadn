@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../stores/sessions';
+import type { PlanQuestion } from '../stores/sessions';
 import { ChevronDown, ChevronRight, Copy, Pencil } from './icons';
 import { toast } from '../stores/toasts';
 
@@ -10,14 +11,26 @@ import { toast } from '../stores/toasts';
  * rev23 卡上交互（不再只读）：
  * - 步骤：勾选纳入/剔除 + 行内编辑（批准时回传 steps 覆盖）
  * - 文件/风险：折叠展示（长计划不霸屏）
- * - 提问：逐题答复输入 + 一键「自动回复」（缺省=按计划执行），批准时随
- *   answers 注入执行 prompt——提问闭环在卡上完成，不用再发消息
+ * - 提问（2026-12-11 选项批）：可枚举的问题渲染成可点选的选项胶囊，模型推荐
+ *   的默认项预选并标「默认」徽章，另有「自定义」入口弹多行输入框；无选项的
+ *   开放问题才是纯文本输入（全宽美化）。答复随批准注入执行指令。
  * - 整卡可折叠 + 复制计划为 markdown。 */
+
+/** 问题项归一（后端收割已归一；旧 kv/未知来源的纯字符串在此兑底） */
+function normQ(x: PlanQuestion | string): PlanQuestion {
+  if (typeof x === 'string') return { q: x, options: [], default: null };
+  return { q: x.q ?? '', options: Array.isArray(x.options) ? x.options : [],
+           default: typeof x.default === 'number' ? x.default : null };
+}
+
 export default function PlanCard() {
   const plan = useStore(s => s.plan);
   const busy = useStore(s => !!s.live);
-  // 卡上编辑态：steps {text, on}、answers 按题下标；plan 变更（新修订轮）重置
+  // 卡上编辑态：steps {text, on}；问题项=选项胶囊选中下标 sel（null=未选）+
+  // 自定义/无选项题的文本 answers；plan 变更（新修订轮）重置
   const [steps, setSteps] = useState<{ text: string; on: boolean }[]>([]);
+  const [sel, setSel] = useState<(number | null)[]>([]);
+  const [custom, setCustom] = useState<boolean[]>([]);
   const [answers, setAnswers] = useState<string[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -26,9 +39,13 @@ export default function PlanCard() {
   const [reviseOpen, setReviseOpen] = useState(false);
   const [revise, setRevise] = useState('');
   const [revising, setRevising] = useState(false);
+  const qitems = (plan?.questions ?? []).map(normQ).filter(qd => qd.q);
   useEffect(() => {
     setSteps((plan?.steps ?? []).map(text => ({ text, on: true })));
-    setAnswers((plan?.questions ?? []).map(() => ''));
+    const qs = (plan?.questions ?? []).map(normQ).filter(qd => qd.q);
+    setSel(qs.map(qd => qd.default));            // 模型推荐的默认项预选
+    setCustom(qs.map(() => false));
+    setAnswers(qs.map(() => ''));
     setEditing(null);
     setCollapsed(false);
     setReviseOpen(false);
@@ -38,7 +55,13 @@ export default function PlanCard() {
   if (!plan) return null;
   const fallback = !plan.steps.length && !!plan.raw;
   const chosen = steps.filter(s => s.on && s.text.trim());
-  const answeredN = answers.filter(a => a.trim()).length;
+  // 每题的有效答复：自定义态=文本；选了选项=选项原文；未选且无自定义=空
+  // （空+模型标了默认 → 后端批准时自动应用默认项）
+  const effAnswers = qitems.map((qd, i) =>
+    custom[i] ? (answers[i] ?? '').trim()
+    : sel[i] != null && sel[i] >= 0 && sel[i] < qd.options.length
+      ? qd.options[sel[i]] : '');
+  const answeredN = effAnswers.filter(a => a).length;
 
   const doApprove = () => {
     const opts: { steps?: string[]; answers?: string[] } = {};
@@ -47,7 +70,7 @@ export default function PlanCard() {
         opts.steps = chosen.map(s => s.text.trim());
       }
     }
-    if (plan.questions.length && answeredN) opts.answers = answers;
+    if (plan.questions.length && answeredN) opts.answers = effAnswers;
     void useStore.getState().decidePlan('approve', opts);
   };
 
@@ -69,7 +92,7 @@ export default function PlanCard() {
       ...(chosen.length ? ['## 步骤', ...chosen.map((s, i) => `${i + 1}. ${s.text}`), ''] : []),
       ...(plan.files.length ? ['## 涉及文件/资源', plan.files.join('；'), ''] : []),
       ...(plan.risks.length ? ['## 风险与对策', plan.risks.join('；'), ''] : []),
-      ...(plan.questions.length ? ['## 待确认', ...plan.questions.map(q => `- ${q}`), ''] : []),
+      ...(plan.questions.length ? ['## 待确认', ...qitems.map(qd => `- ${qd.q}`), ''] : []),
     ].join('\n');
     void navigator.clipboard.writeText(md).then(
       () => toast('计划已复制为 Markdown'), () => toast('复制失败', false));
@@ -133,23 +156,61 @@ export default function PlanCard() {
           <details className="plan-row-box"><summary><b>风险与对策</b>（{plan.risks.length}）</summary>
             <div className="plan-row">{plan.risks.join('；')}</div></details>
         )}
-        {!!plan.questions.length && (
+        {!!qitems.length && (
           <div className="plan-q-box">
             <div className="plan-sec-title">
-              待你确认（已答 {answeredN}/{plan.questions.length}）
+              待你确认（已定 {answeredN}/{qitems.length}）
               <span className="plan-sec-ops">
-                <button className="link" title="全部按计划默认执行——答复随批准注入执行指令"
-                        onClick={() => setAnswers(plan.questions.map(() => '按计划执行'))}>
-                  自动回复全部
+                <button className="link" title="全部采用模型推荐项/按计划执行——随批准注入执行指令"
+                        onClick={() => { setSel(qitems.map(qd => qd.default));
+                          setCustom(qitems.map(() => false));
+                          setAnswers(qitems.map(() => '')); }}>
+                  全部用推荐项
                 </button>
               </span>
             </div>
-            {plan.questions.map((q, i) => (
+            {qitems.map((qd, i) => (
               <div key={i} className="plan-q-row">
-                <div className="plan-q-text">{q}</div>
-                <input className="plan-q-input" value={answers[i] ?? ''}
-                       placeholder="留空＝按计划执行；填写则随批准注入执行指令"
-                       onChange={e => setAnswers(as => as.map((a, j) => j === i ? e.target.value : a))} />
+                <div className="plan-q-text">{qd.q}</div>
+                {qd.options.length > 0 ? (
+                  <>
+                    <div className="plan-q-opts" role="radiogroup" aria-label={qd.q}>
+                      {qd.options.map((opt, oi) => (
+                        <button key={oi} type="button" role="radio"
+                                aria-checked={sel[i] === oi}
+                                title={qd.default === oi ? '模型推荐项' : undefined}
+                                className={`plan-q-opt${sel[i] === oi ? ' on' : ''}${qd.default === oi ? ' dflt' : ''}`}
+                                onClick={() => {
+                                  setCustom(cs => cs.map((c, j) => j === i ? false : c));
+                                  setSel(ss => ss.map((x, j) => j === i ? (x === oi ? null : oi) : x));
+                                }}>
+                          <span className="plan-q-opt-text">{opt}</span>
+                          {qd.default === oi && <span className="plan-q-def-tag">默认</span>}
+                        </button>
+                      ))}
+                      <button type="button"
+                              className={`plan-q-opt plan-q-custom-btn${custom[i] ? ' on' : ''}`}
+                              title="都不合适？自己写"
+                              onClick={() => setCustom(cs => cs.map((c, j) => j === i ? !c : c))}>
+                        自定义…
+                      </button>
+                    </div>
+                    {custom[i] && (
+                      <textarea className="plan-q-input" autoFocus rows={2}
+                                value={answers[i] ?? ''}
+                                placeholder="你的方案（随批准注入执行指令；留空则按上面选的/默认项执行）"
+                                onChange={e => setAnswers(as => as.map((a, j) => j === i ? e.target.value : a))} />
+                    )}
+                    {!custom[i] && sel[i] == null && (
+                      <div className="plan-q-hint">未选择——批准时按模型推荐项/计划执行</div>
+                    )}
+                  </>
+                ) : (
+                  <textarea className="plan-q-input" rows={2}
+                            value={answers[i] ?? ''}
+                            placeholder="开放问题，没有预设选项——写你的想法；留空＝按计划执行"
+                            onChange={e => setAnswers(as => as.map((a, j) => j === i ? e.target.value : a))} />
+                )}
               </div>
             ))}
           </div>

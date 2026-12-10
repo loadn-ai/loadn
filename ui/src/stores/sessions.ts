@@ -171,13 +171,22 @@ export interface ApprovalInfo {
   turn_changes?: { path: string; lines?: string; hash?: string }[] | null;
 }
 
+/** 规划卡问题项（2026-12-11 选项批）：收割端已归一化为 {q, options, default}；
+ *  旧格式/未知来源可能是纯字符串——PlanCard 渲染前统一归一。 */
+export interface PlanQuestion {
+  q: string;
+  options: string[];
+  /** 模型推荐默认项的下标（无 → null） */
+  default: number | null;
+}
+
 /** 规划模式计划卡（rev22）：plan 轮收割的结构化计划，待用户裁决 */
 export interface PlanCardInfo {
   goal: string;
   steps: string[];
   files: string[];
   risks: string[];
-  questions: string[];
+  questions: (PlanQuestion | string)[];
   /** 模型未守约时的散文摘要（fallback 卡） */
   raw?: string;
   task: string;

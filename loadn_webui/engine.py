@@ -232,8 +232,14 @@ _PLAN_PROMPT_TMPL = """【规划模式——本轮只规划，禁止执行】
 4. 计划末尾必须以 ```plan 代码块输出结构化 JSON（平台解析渲染计划卡，供用户批准/修订）：
 
 ```plan
-{{"goal": "一句话目标", "steps": ["做什么+改哪里+怎么验证", "……"], "files": ["涉及的文件/资源"], "risks": ["风险与对策"], "questions": ["需要用户确认的问题"]}}
-```"""
+{{"goal": "一句话目标", "steps": ["做什么+改哪里+怎么验证", "……"], "files": ["涉及的文件/资源"], "risks": ["风险与对策"], "questions": [{{"q": "需要用户定夺的问题", "options": ["选项A（一句话代价/收益）", "选项B（…）"], "default": 0}}, "确实无法枚举选项的开放问题"]}}
+```
+
+5. **开放问题要给选项**：questions 里凡是可以枚举方案的，一律给 2-4 个
+   `options`（每项「选项+一句话代价/收益」，别只丢名词）并把你推荐的设为
+   `default`（选项下标，从 0 起）——用户只点一下就能批准；确实开放、无法
+   枚举的（如「部署到哪台机器」）才退化为纯文本问题。questions 最多 5 个，
+   没有就不写该字段。"""
 
 
 def _plan_should_trigger(c, sid: str) -> bool:
@@ -407,8 +413,58 @@ def _clear_plan_round_mark(ws) -> None:
 _PLAN_BLOCK_RE = re.compile(r"```plan\s*\n(.*?)\n```", re.DOTALL)
 
 
+_Q_TEXT_KEYS = ("q", "question", "text", "prompt")
+_Q_OPTS_KEYS = ("options", "choices", "alternatives")
+_Q_DEF_KEYS = ("default", "默认")
+_Q_MAX_OPTS = 6
+
+
+def _norm_question(x) -> dict:
+    """问题项归一化（2026-12-11 规划卡选项批）：
+
+    str → {"q": 原文, "options": [], "default": None}（旧格式/开放问题）；
+    dict 认 q/question/text/prompt、options/choices/alternatives、default/默认
+    （下标从 0 起，或选项原文前缀匹配）——模型键名幻觉（TodoWrite subject 同款
+    教训）与「标默认」的几种写法都接住。产出 {q, options[], default|int|None}。
+    """
+    if isinstance(x, str):
+        return {"q": x.strip()[:500], "options": [], "default": None}
+    q = ""
+    if isinstance(x, dict):
+        for k in _Q_TEXT_KEYS:
+            v = x.get(k)
+            if isinstance(v, str) and v.strip():
+                q = v.strip()[:500]
+                break
+    else:
+        q = str(x).strip()[:500]
+    opts: list[str] = []
+    if isinstance(x, dict):
+        for k in _Q_OPTS_KEYS:
+            v = x.get(k)
+            if isinstance(v, list) and v:
+                opts = [str(o).strip()[:200] for o in v
+                        if str(o).strip()][:_Q_MAX_OPTS]
+                break
+    dflt: int | None = None
+    if isinstance(x, dict) and opts:
+        raw = next((x[k] for k in _Q_DEF_KEYS if k in x and x[k] is not None), None)
+        if isinstance(raw, bool):
+            dflt = None
+        elif isinstance(raw, int) and 0 <= raw < len(opts):
+            dflt = raw
+        elif isinstance(raw, str) and raw.strip():
+            s = raw.strip()
+            dflt = next((i for i, o in enumerate(opts)
+                         if o == s or o.startswith(s) or s.startswith(o)), None)
+    return {"q": q, "options": opts, "default": dflt}
+
+
 def _parse_plan_block(content: str) -> dict | None:
-    """收割 plan JSON 块（容错：字段缺省补空；无块 → None）。"""
+    """收割 plan JSON 块（容错：字段缺省补空；无块 → None）。
+
+    questions 逐项过 _norm_question 归一化成 {q, options, default}（旧格式
+    纯字符串照常收录为无选项开放问题）；steps/files/risks 仍为字符串列表。"""
     m = _PLAN_BLOCK_RE.search(content or "")
     if not m:
         return None
@@ -419,9 +475,13 @@ def _parse_plan_block(content: str) -> dict | None:
     if not isinstance(data, dict):
         return None
     plan = {"goal": str(data.get("goal") or "")[:2000]}
-    for k in ("steps", "files", "risks", "questions"):
+    for k in ("steps", "files", "risks"):
         v = data.get(k)
         plan[k] = [str(x)[:500] for x in v][:20] if isinstance(v, list) else []
+    v = data.get("questions")
+    plan["questions"] = [_norm_question(x) for x in v][:5] \
+        if isinstance(v, list) else []
+    plan["questions"] = [q for q in plan["questions"] if q["q"]]
     return plan
 
 

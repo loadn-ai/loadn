@@ -1496,6 +1496,59 @@ button.attach-chip:hover { border-color: color-mix(in srgb, var(--accent) 40%, v
 .plan-revise-ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plan-revising { font-size: var(--fs-md); opacity: 0.7; }
 
+/* ---- rev23 交互区样式（2026-12-11 选项批补齐：此前 10 个类零 CSS，
+   裸 input 默认 ~180px 宽=「又窄又丑」的根因） ---- */
+.plan-steps-box, .plan-q-box { display: flex; flex-direction: column; gap: 6px;
+  border: 1px dashed color-mix(in srgb, var(--border) 80%, var(--accent) 10%);
+  border-radius: var(--radius-sm); padding: 8px 10px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.plan-sec-title { display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; font-size: var(--fs-md); font-weight: 600; }
+.plan-sec-ops { display: inline-flex; gap: 10px; flex-shrink: 0; }
+.plan-edit-hint { font-size: var(--fs-md); opacity: 0.55; }
+.plan-steps li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plan-steps li.off { opacity: 0.45; }
+.plan-steps li.off .plan-step-text { text-decoration: line-through; }
+.plan-steps li input[type="checkbox"] { flex-shrink: 0; accent-color: var(--accent); }
+.plan-step-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-step-edit { flex: 1; min-width: 0; font: inherit; font-size: var(--fs-md);
+  padding: 2px 6px; color: inherit; background: var(--panel);
+  border: 1px solid var(--accent); border-radius: var(--radius-sm); }
+.plan-step-edit:focus { outline: none; }
+.plan-step-edit-btn { flex-shrink: 0; display: inline-flex; border: none;
+  background: none; color: var(--text-dim); cursor: pointer; padding: 3px;
+  border-radius: var(--radius-sm); transition: background .15s, color .15s; }
+.plan-step-edit-btn:hover { color: var(--accent2); background: var(--accent-soft); }
+.plan-q-row { display: flex; flex-direction: column; gap: 6px;
+  padding: 7px 0 2px; border-top: 1px dashed var(--border); }
+.plan-q-row:first-of-type { border-top: none; padding-top: 2px; }
+.plan-q-text { font-size: var(--fs-md); line-height: 1.55; font-weight: 500; }
+.plan-q-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-q-opt { display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  text-align: left; font: inherit; font-size: var(--fs-md); line-height: 1.45;
+  padding: 5px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--panel); color: inherit; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s; }
+.plan-q-opt:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.plan-q-opt.on { border-color: var(--accent); background: var(--accent-soft);
+  color: var(--accent2); font-weight: 500; }
+.plan-q-opt.dflt { border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.plan-q-opt.dflt:not(.on) { opacity: 0.85; }
+.plan-q-opt-text { overflow-wrap: anywhere; }
+.plan-q-def-tag { flex-shrink: 0; font-size: var(--fs-xs); font-weight: 600;
+  padding: 0 6px; line-height: 1.5; border-radius: 999px;
+  background: var(--accent); color: #fff; }
+.plan-q-custom-btn { color: var(--text-dim); border-style: dashed; }
+.plan-q-custom-btn.on { color: var(--accent2); }
+.plan-q-input { width: 100%; min-height: 0; resize: vertical; font: inherit;
+  font-size: var(--fs-md); line-height: 1.55; padding: 6px 10px; color: inherit;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); }
+.plan-q-input:focus, .plan-revise-input:focus { outline: none;
+  border-color: var(--accent); }
+.plan-q-hint { font-size: var(--fs-md); opacity: 0.55; }
+
 .approval-card { border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: var(--radius); padding: 10px 12px; background:
   color-mix(in srgb, var(--accent) 7%, var(--panel)); }

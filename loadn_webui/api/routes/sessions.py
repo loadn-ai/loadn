@@ -684,29 +684,44 @@ async def decide_plan(sid: str, body: dict):
         v = plan.get(k) or []
         if v:
             lines.append(f"{head}：" + "；".join(str(x) for x in v))
-    # 提问答复（rev23 自动回复闭环）：优先用户逐条答复，缺省回落平台默认
-    questions = [str(q) for q in (plan.get("questions") or []) if str(q).strip()]
+    # 提问答复（rev23 自动回复闭环 / 2026-12-11 选项批）：questions 已归一化为
+    # {q, options, default}（旧 kv 里的纯字符串按无选项开放问题兼容）。
+    # 用户答复优先（dict 按问题原文 / list 按序）；未答复但模型标了默认选项的，
+    # 自动应用默认（用户只需点一下批准）；都没有 → 平台裁决「按计划执行」。
+    from ...engine import _norm_question
+    questions = [_norm_question(q) for q in (plan.get("questions") or [])]
+    questions = [q for q in questions if q["q"]]
     answered: list[tuple[str, str]] = []
+    answered_qs: set[str] = set()
     answers = body.get("answers")
     if questions and isinstance(answers, dict):
-        for q in questions:
-            a = answers.get(q)
+        for qd in questions:
+            a = answers.get(qd["q"])
             if a is not None and str(a).strip():
-                answered.append((q, str(a).strip()[:500]))
+                answered.append((qd["q"], str(a).strip()[:500]))
+                answered_qs.add(qd["q"])
     elif questions and isinstance(answers, list):
-        for i, q in enumerate(questions):
+        for i, qd in enumerate(questions):
             if i < len(answers) and answers[i] is not None and str(answers[i]).strip():
-                answered.append((q, str(answers[i]).strip()[:500]))
+                answered.append((qd["q"], str(answers[i]).strip()[:500]))
+                answered_qs.add(qd["q"])
+    for qd in questions:                      # 未答复 → 应用默认选项（如有）
+        if qd["q"] in answered_qs or qd["default"] is None:
+            continue
+        opts = qd["options"]
+        if isinstance(qd["default"], int) and 0 <= qd["default"] < len(opts):
+            answered.append((qd["q"],
+                             f"{opts[qd['default']]}（应用计划默认项）"))
     if answered:
-        lines.append("计划中待确认问题的用户答复（按答复执行）：")
+        lines.append("计划中待确认问题的执行口径（用户答复/默认项优先）：")
         lines += [f"问：{q}\n答：{a}" for q, a in answered]
-        unanswered = [q for q in questions if q not in dict(answered)]
+        unanswered = [qd["q"] for qd in questions if qd["q"] not in dict(answered)]
         if unanswered:
             lines.append("其余问题未特别答复（平台裁决：按计划执行）："
                          + "；".join(unanswered))
     elif questions:
         lines.append("计划中待确认问题的平台裁决（默认按计划执行）："
-                     + "；".join(questions))
+                     + "；".join(qd["q"] for qd in questions))
     lines.append("完成每步后更新 todo 状态；全部完成后收束交付。")
     tid = await _ENG.submit(sid, "\n".join(lines))
     _ENG.publish(sid, "plan_decided", {"action": "approve", "exec_turn": tid})

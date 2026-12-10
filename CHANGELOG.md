@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+- **规划卡问题项：选项+默认值+全宽输入（2026-12-11，用户反馈「文本框又窄又丑、不知道填啥好」）**。
+  三层：
+  - **提示词**：规划轮 ```plan schema 的 questions 升级——可枚举的问题给 2-4 个 `options`
+    （每项「选项+一句话代价/收益」）并标 `default`（推荐项下标）；确实无法枚举的才退化为
+    纯文本问题；questions 最多 5 个。
+  - **收割/答复**：`_norm_question` 归一化（str→{q, options:[], default:None}；dict 认
+    q/question/text/prompt、options/choices/alternatives、default/默认——下标或选项原文/前缀都认，
+    越界/坏类型→None）；`decide` 批准时用户答复优先 → 未答复但标了默认的自动应用默认项
+    （答注「应用计划默认项」）→ 都没有才「按计划执行」；旧 kv 纯字符串问题全兼容。
+  - **前端**：PlanCard 问题项渲染选项胶囊（点选单选、默认项预选+「默认」徽章、「自定义…」
+    按钮弹全宽多行输入、未选提示行）；无选项开放问题=全宽 textarea（此前裸 input 默认
+    ~180px 宽）。**根因之一：rev23 加的 10 个交互类（plan-steps-box/plan-q-box/plan-q-input/
+    plan-step-edit 等）全部没有 CSS**——本批一次性补齐（步骤框/勾选行对齐/行内编辑框/
+    问题框/虚线分隔/焦点态）。
+  验证：规划面 30 passed；mock 断言 11/11（胶囊=3/默认预选+徽章/自定义出现/开放题 1196px 全宽/
+  批准 POST answers=[自定义文本, '']）。
+
 ## [0.7.91] - 2026-12-11
 
 - **修复：loadn 引擎子代理未写 `model` 时接全局子代理档（2026-12-11）**。此前 `SubagentManager` 以
