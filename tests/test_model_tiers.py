@@ -140,6 +140,50 @@ def test_subagent_and_inherit(monkeypatch):
     assert mt.resolve("inherit").model == "s-model"
 
 
+def test_subagent_default_does_not_fall_back_to_main(tmp_path, monkeypatch):
+    """subagent_default 只认专用来源，未设 → None（不替调用方回落 main）。
+
+    resolve("subagent") 的回落链仅用于展示；引擎侧消费必须用 subagent_default——
+    否则自有 config.json 的主模型会被 settings.json 的 sonnet 档顶掉。
+    """
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_SONNET_MODEL", "s-model")
+    assert mt.subagent_default().model is None                   # main 档有值也不回落
+    assert mt.resolve("subagent").model == "s-model"             # 展示链仍回落（行为不变）
+    # settings.json env 块里的 CLAUDE_CODE_SUBAGENT_MODEL 也认（进程 env 未设时）
+    _settings(tmp_path, {"ANTHROPIC_DEFAULT_SONNET_MODEL": "s-model",
+                         "CLAUDE_CODE_SUBAGENT_MODEL": "glm-5.3-flash"})
+    r = mt.subagent_default()
+    assert (r.model, r.source) == ("glm-5.3-flash", "claude:env.CLAUDE_CODE_SUBAGENT_MODEL")
+    # 进程 env 压过 settings.json
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "env-sub")
+    assert mt.subagent_default().model == "env-sub"
+    # 值是别名 → 解析；别名未映射 → 落到下一来源（与档位变量同构）→ 都没有 → None；inherit → None
+    _settings(tmp_path, {"ANTHROPIC_DEFAULT_SONNET_MODEL": "s-model"})   # 清掉 settings 侧子代理变量
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "haiku")
+    assert mt.subagent_default().model is None
+    _settings(tmp_path, {"ANTHROPIC_DEFAULT_SONNET_MODEL": "s-model",
+                         "CLAUDE_CODE_SUBAGENT_MODEL": "lower-src"})
+    assert mt.subagent_default().model == "lower-src"            # 高优先未映射 → 下一来源
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", "h-model")
+    r = mt.subagent_default()
+    assert r.model == "h-model" and r.chain == "subagent→haiku"
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "inherit")
+    assert mt.subagent_default().model == "lower-src"            # inherit 让位下一来源
+    _settings(tmp_path, {"ANTHROPIC_DEFAULT_SONNET_MODEL": "s-model"})
+    assert mt.subagent_default().model is None
+    # 自有 config.json tiers.subagent 最高优先，具体名/别名都认，inherit 让位给 env
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "env-sub")
+    (tmp_path / "loadn_home").mkdir(exist_ok=True)
+    own = tmp_path / "loadn_home" / "config.json"
+    own.write_text(json.dumps({"tiers": {"subagent": "own-sub"}}), encoding="utf-8")
+    assert mt.subagent_default().model == "own-sub"
+    assert mt.subagent_default().source == "config.json:tiers.subagent"
+    own.write_text(json.dumps({"tiers": {"subagent": "haiku"}}), encoding="utf-8")
+    assert mt.subagent_default().model == "h-model"
+    own.write_text(json.dumps({"tiers": {"subagent": "inherit"}}), encoding="utf-8")
+    assert mt.subagent_default().model == "env-sub"
+
+
 def test_unmapped_alias_is_none_and_apply_alias_falls_back():
     assert mt.resolve_model("haiku") is None
     assert mt.resolve("haiku").source == "unmapped"

@@ -334,9 +334,13 @@ class SubagentManager:
             if bound_skills:
                 from loadn.tools.skill import SkillTool
                 tools["Skill"] = SkillTool(bound_skills)
+            # 模型工厂只要在就交给它裁决（含 frontmatter 未写 model 的情形）——工厂侧
+            # （build._subagent_model）决定「全局子代理档 CLAUDE_CODE_SUBAGENT_MODEL >
+            # 主模型」；此前 `model and …` 的门让未写 model 的子代理永远走主模型，
+            # 设了全局子代理档对 loadn 引擎无效。
             model = conf.get("model")
             provider = (self.model_provider_factory(model)
-                        if (model and self.model_provider_factory is not None)
+                        if self.model_provider_factory is not None
                         else self.provider_factory())
             core = AgentCore(
                 provider=provider, tools=tools, session=session,

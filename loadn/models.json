@@ -34,6 +34,12 @@
       "prompt_cache_ttl_s": null,
       "notes": "GLM 网关侧窗口档位以订阅为准；TTL 未知 → P1-6 按 5min 默认+可配"
     },
+    "glm-5.3-flash": {
+      "context_window": 1000000,
+      "max_output": 131072,
+      "prompt_cache_ttl_s": null,
+      "notes": "官方模型页（docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash——页面在 vlm 分类下，GLM-5 系列首个原生多模态；2026-12-11 核对）：上下文 1M、最大输出 128K，文本参数与 glm-5.3 一致；定价页列表价 ¥0.8/¥2.8/缓存命中 ¥0.23 每百万 tokens（限时活动期间抵扣系数 50%）——USD 价目未知故不填。Coding Plan 可用额度为 glm-5.3 的 3 倍"
+    },
     "glm-5.4": {
       "context_window": 1000000,
       "max_output": 131072,

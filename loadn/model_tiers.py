@@ -168,18 +168,14 @@ def resolve(name: str | None, *, env: Mapping[str, str] | None = None,
                 continue                 # 自有值指向未映射别名 → 落到下层来源
             return Resolved(v, f"config.json:tiers.{k}", raw)
 
-    # 2) 子代理：专用变量；inherit / 未设 → 跟随主模型
+    # 2) 子代理：专用来源（config.json tiers.subagent 已在第 1 步查过）；
+    #    无 / inherit → 跟随主模型（展示用；引擎侧消费走 subagent_default）
     if key == "subagent":
-        for scope, get in (("env:", env.get), ("claude:env.", senv.get)):
-            v = (get(_SUBAGENT_VAR) or "").strip()
-            if v and v.lower() not in ("inherit", *ALIASES):
-                return Resolved(v, f"{scope}{_SUBAGENT_VAR}", raw)
-            if v and v.lower() in ALIASES and v.lower() != "inherit":
-                r = resolve(v, **kw)
-                if r.model:
-                    return replace(r, requested=raw, chain=f"subagent→{r.requested}")
-        r = resolve("main", **kw)
-        return replace(r, requested=raw, chain=f"subagent→inherit→{r.chain or 'main'}")
+        r = _subagent_var(env=env, senv=senv, kw=kw)
+        if r is not None:
+            return replace(r, requested=raw)
+        m = resolve("main", **kw)
+        return replace(m, requested=raw, chain=f"subagent→inherit→{m.chain or 'main'}")
     if key == "inherit":
         r = resolve("main", **kw)
         return replace(r, requested=raw, chain=f"inherit→{r.chain or 'main'}")
@@ -208,6 +204,54 @@ def resolve(name: str | None, *, env: Mapping[str, str] | None = None,
 def resolve_model(name: str | None, **kw) -> str | None:
     """便捷口：只要具体模型名（未映射 → None）。"""
     return resolve(name, **kw).model
+
+
+def _subagent_var(*, env: Mapping[str, str], senv: Mapping[str, str],
+                  kw: dict) -> Resolved | None:
+    """CLAUDE_CODE_SUBAGENT_MODEL（进程环境 > ~/.claude/settings.json env）；无 → None。
+
+    值为 `inherit` 时跳过当前来源看下一来源（两处都没具体值 → None，由调用方回落
+    主模型）；指向未映射别名同样落到下一来源——与档位变量的处理同构。
+    """
+    for scope, get in (("env:", env.get), ("claude:env.", senv.get)):
+        v = (get(_SUBAGENT_VAR) or "").strip()
+        if not v or v.lower() == "inherit":
+            continue
+        if v.lower() in ALIASES:
+            r = resolve(v, **kw)
+            if r.model:
+                return replace(r, chain=f"subagent→{r.requested}")
+            continue
+        return Resolved(v, f"{scope}{_SUBAGENT_VAR}", "subagent")
+    return None
+
+
+def subagent_default(*, env: Mapping[str, str] | None = None,
+                     settings_env: Mapping[str, str] | None = None,
+                     own: Mapping[str, str] | None = None) -> Resolved:
+    """子代理**未写 model** 时的全局默认（对位 Claude Code 的 CLAUDE_CODE_SUBAGENT_MODEL）。
+
+    来源序：$LOADN_HOME/config.json 的 tiers.subagent > CLAUDE_CODE_SUBAGENT_MODEL
+    （进程环境 > ~/.claude/settings.json env）；值可为具体模型名或档位别名。
+    未设 / `inherit` / 指向未映射别名 → model=None，**由调用方回落自己的主模型**
+    （引擎主模型可能来自更高优先的自有 config，与本模块的 main 档未必一致，所以
+    这里不替调用方回落 main——resolve("subagent") 的回落链只用于展示）。
+    agent 定义显式 `model: inherit` 不走这里：那是「=主模型」，与 Claude Code 一致。
+    """
+    env = os.environ if env is None else env
+    senv = claude_settings_env() if settings_env is None else settings_env
+    own = own_tiers() if own is None else own
+    kw = dict(env=env, settings_env=senv, own=own)
+    v = (own.get("subagent") or "").strip() if isinstance(own, Mapping) else ""
+    if v and v.lower() != "inherit":
+        if v.lower() in ALIASES:
+            r = resolve(v, **kw)
+            if r.model:
+                return replace(r, chain=f"subagent→{r.requested}")
+        else:
+            return Resolved(v, "config.json:tiers.subagent", "subagent")
+    r = _subagent_var(env=env, senv=senv, kw=kw)
+    return r if r is not None else Resolved(None, "unmapped", "subagent")
 
 
 def apply_alias(model: str | None, fallback: str | None = None) -> str | None:

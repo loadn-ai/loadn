@@ -152,6 +152,46 @@ def test_subagent_model_alias_resolution(tmp_path, monkeypatch):
     assert _subagent_model("glm-5.3-flash", "main-x") == "glm-5.3-flash"
 
 
+def test_subagent_unset_model_follows_global_subagent_default(tmp_path, monkeypatch):
+    """未写 model 的子代理跟全局子代理档 CLAUDE_CODE_SUBAGENT_MODEL（Claude Code 同款）。
+
+    此前 loadn 引擎子代理未写 model 一律落主模型，设了该变量对 loadn 无效——
+    「主线 5.4 / 子代理 Flash」只能逐个 agent 写 model。
+    """
+    from loadn import model_tiers
+    from loadn.core.build import _subagent_model
+    fake_home = tmp_path / "fakehome-subdefault"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
+    monkeypatch.setenv("LOADN_HOME", str(tmp_path / "lh-subdefault"))
+    (tmp_path / "lh-subdefault").mkdir()
+    for v in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+              "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL",
+              "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_MODEL",
+              "CLAUDE_CODE_SUBAGENT_MODEL"):
+        monkeypatch.delenv(v, raising=False)
+    model_tiers.reset_cache()
+
+    assert _subagent_model("", "main-x") == "main-x"             # 未设 → 主模型
+    assert _subagent_model(None, "main-x") == "main-x"
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "glm-5.3-flash")
+    assert _subagent_model("", "main-x") == "glm-5.3-flash"       # 全局子代理档生效
+    assert _subagent_model(None, "main-x") == "glm-5.3-flash"
+    assert _subagent_model("inherit", "main-x") == "main-x"      # 显式 inherit 仍是主模型
+    assert _subagent_model("glm-5.4", "main-x") == "glm-5.4"    # 显式具体名压过全局档
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", "h-model")
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "haiku")    # 全局档填别名也认
+    assert _subagent_model("", "main-x") == "h-model"
+    assert _subagent_model("opus", "main-x") == "main-x"         # 未映射别名仍回落主模型
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "inherit")
+    assert _subagent_model("", "main-x") == "main-x"             # inherit → 主模型
+    # 自有 config.json tiers.subagent 压过环境变量
+    (tmp_path / "lh-subdefault" / "config.json").write_text(
+        '{"tiers": {"subagent": "own-sub"}}', encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "glm-5.3-flash")
+    assert _subagent_model("", "main-x") == "own-sub"
+
+
 async def test_build_agent_resolves_agent_model_alias(tmp_path, monkeypatch):
     """build_agent 集成：agent 定义 `model: haiku` → 子代理 provider 拿到解析后的
     具体模型（不是别名串）。"""
@@ -179,22 +219,61 @@ async def test_build_agent_resolves_agent_model_alias(tmp_path, monkeypatch):
     assert "glm-5.4" in seen and "haiku" not in seen
 
 
+async def test_build_agent_unset_model_uses_global_subagent_tier(tmp_path, monkeypatch):
+    """build_agent 集成：未写 model 的内建类型（general）→ 子代理 provider 用全局子代理档。
+
+    两处缺一不可：manager 不能以 `model and factory` 为门（否则未写 model 永远走主
+    模型），工厂侧（_subagent_model）要在未写时查 CLAUDE_CODE_SUBAGENT_MODEL。
+    """
+    from loadn import model_tiers
+    from loadn.core.build import build_agent
+    fake_home = tmp_path / "fakehome-global-sub"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
+    monkeypatch.setenv("LOADN_HOME", str(tmp_path / "lh-global-sub"))
+    (tmp_path / "lh-global-sub").mkdir()
+    for v in ("CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_MODEL"):
+        monkeypatch.delenv(v, raising=False)
+    model_tiers.reset_cache()
+    seen: list = []
+
+    def _fake_build_provider(c):
+        seen.append(c.get("model"))
+        return H.ScriptedProvider([H.text_round("ok")])
+
+    monkeypatch.setattr("loadn.core.build.build_provider", _fake_build_provider)
+    bundle = await build_agent(tmp_path, cfg={"provider": "fake", "model": "main-x"})
+    out = await bundle.core.subagents.task("干活", subagent_type="general")
+    assert out.startswith("ok")
+    assert "main-x" in seen and "glm-5.3-flash" not in seen    # 未设全局档 → 主模型
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "glm-5.3-flash")
+    seen.clear()
+    out = await bundle.core.subagents.task("干活", subagent_type="general")
+    assert out.startswith("ok")
+    assert seen == ["glm-5.3-flash"]                          # 只重建子代理 provider，且用全局档
+
+
 def test_builtin_types_still_default(tmp_path: Path):
     mgr = _mk_mgr(tmp_path)
     assert set(SUBAGENT_TYPES) <= set(mgr.types)
 
 
 async def test_subagent_title_fallback_and_provider_choice(tmp_path: Path):
-    """title=description or sub_sid 兜底链 + 无 model 的类型不吃 model 工厂。"""
+    """title=description or sub_sid 兜底链 + 无 model 的类型也交模型工厂裁决（收到 None）。
+
+    此前 manager 以 `model and factory` 为门：未写 model 的子代理永远走 provider_factory
+    （主模型），全局子代理档 CLAUDE_CODE_SUBAGENT_MODEL 对 loadn 引擎无效。
+    """
     seen: list = []
     mgr = SubagentManager(
         registry=_Registry({"Echo": H.EchoTool()}),
         provider_factory=lambda: H.ScriptedProvider([H.text_round("ok")]),
         cwd=tmp_path, session_id="sess", home=tmp_path,
-        model_provider_factory=lambda m: seen.append(m) or H.ScriptedProvider([]))
+        model_provider_factory=lambda m: seen.append(m)
+        or H.ScriptedProvider([H.text_round("ok")]))
     out = await mgr.task("干活A", description="调研")
     assert out.startswith("ok")
-    assert seen == []               # general 无 model → 不走 model_provider_factory
+    assert seen == [None]              # general 无 model → 工厂仍被咨询（None=由工厂定）
     # 子会话 id 唯一化（2026-12-08 审计 #2）：<sid>-sub<N>-<8hex>，按前缀定位
     sub1 = next((tmp_path / "sessions").glob("sess-sub1-*")) / "transcript.jsonl"
     init = json.loads(sub1.read_text().splitlines()[0])

@@ -193,14 +193,21 @@ def _window_of(model: str) -> int:
 
 
 def _subagent_model(frontmatter_model: str | None, main_model: str | None) -> str | None:
-    """子代理/数字员工 frontmatter `model:` → 实际模型。
+    """子代理/数字员工 frontmatter `model:` → 实际模型（与 Claude Code 对位）。
 
-    与 Claude Code 对位：认档位别名（haiku/sonnet/opus/fable/fast…，解析见
-    loadn/model_tiers.py）、`inherit`=跟随主模型、具体模型名原样。未映射别名
-    回落主模型——此前把 "haiku" 原样发给网关会 400 模型不存在。
+    解析序：
+    1) 显式 `model:`：档位别名（haiku/sonnet/opus/fable/fast…，解析见
+       loadn/model_tiers.py）、`inherit`=跟随主模型、具体模型名原样；未映射别名
+       回落主模型——此前把 "haiku" 原样发给网关会 400 模型不存在。
+    2) **未写 model**：全局子代理档（$LOADN_HOME/config.json 的 tiers.subagent >
+       CLAUDE_CODE_SUBAGENT_MODEL，见 model_tiers.subagent_default）——Claude Code
+       同款语义；此前直接落主模型，设了 CLAUDE_CODE_SUBAGENT_MODEL 对 loadn 引擎无效。
+    3) 都没有 → 主模型。
     """
     from loadn import model_tiers
     m = (frontmatter_model or "").strip()
-    if not m or m.lower() == "inherit":
+    if not m:
+        return model_tiers.subagent_default().model or main_model
+    if m.lower() == "inherit":
         return main_model
     return model_tiers.apply_alias(m, fallback=main_model)

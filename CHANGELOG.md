@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+- **修复：loadn 引擎子代理未写 `model` 时接全局子代理档（2026-12-11）**。此前 `SubagentManager` 以
+  `model and model_provider_factory` 为门——frontmatter 没写 `model` 的子代理/数字员工一律走主模型
+  provider，`CLAUDE_CODE_SUBAGENT_MODEL` 对 loadn 引擎无效（`docs/CONFIG.md` 写的「frontmatter `model:`
+  缺省取该变量」一直没接上；真实端点复现：设了该变量，子代理 provider 仍以主模型 glm-5.4 构造）——
+  「主线 GLM-5.4 / 子代理 GLM-5.3-Flash」只能逐个 agent 写 `model:`。现在解析序与 Claude Code 同款：
+  显式 `model:`（别名/`inherit`/具体名）> `$LOADN_HOME/config.json` 的 `tiers.subagent` >
+  `CLAUDE_CODE_SUBAGENT_MODEL`（进程环境 > `~/.claude/settings.json` env；值可为具体名或档位别名）>
+  主模型。新增 `model_tiers.subagent_default()` 只认专用来源、不替调用方回落 main（引擎主模型可能来自
+  更高优先的自有 config；`resolve("subagent")` 的回落链保留给诊断展示）。显式 `model: inherit` 仍=主模型。
+  真实端点实证：主代理 glm-5.4[1m]、未写 model 的 general 子代理以 glm-5.3-flash 构造并回「7」。
+- **模型目录补 `glm-5.3-flash`**（官方模型页 `docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash`，2026-12-11
+  核对：上下文 1M、最大输出 128K，文本参数与 glm-5.3 一致；定价页 ¥0.8/¥2.8/缓存命中 ¥0.23 每百万 tokens，
+  USD 未知不填）。此前不在目录——网关可用但窗口按保守 128k 估算并每进程告警一次。
+
 ## [0.7.90] - 2026-12-11
 
 - **新增：模型档位与 Claude Code 同口径（2026-12-11）**。Claude Code 用四个档位别名描述模型
