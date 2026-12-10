@@ -79,6 +79,20 @@ def list_models():
     return {"models": [_to_api(r) for r in rows]}
 
 
+@router.get("/models/tiers")
+def model_tiers_view():
+    """模型档位表（与 Claude Code 同口径的别名→模型映射，来源
+    ~/.claude/settings.json / 环境变量 / $LOADN_HOME/config.json）+ 轻量通道与
+    规划轮档位的解析结果。**不含密钥**（密钥只在引擎/通道内部进请求头）。
+    面向所有登录用户：会话属性面板的模型联想也用它。"""
+    from loadn import model_tiers
+
+    from ... import settings_admin
+    from ...integrations import titlegen
+    return {"tiers": model_tiers.table(), "titlegen": titlegen.describe(),
+            "plan": settings_admin.plan_view()}
+
+
 @router.post("/models")
 def create_model(body: dict):
     _require_admin()

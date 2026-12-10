@@ -119,12 +119,20 @@ class McpConfig:
 
 @dataclass
 class TitleGenConfig:
-    # 自动标题：首条消息 → 外部小模型生成任务标题（火山方舟 OpenAI 兼容接口）。
-    # api_key 为空 = 未配置，静默跳过。手动改名/显式标题优先，不会被覆盖。
+    # 轻量模型通道：会话自动标题 / 自动续跑判定 / 子任务打标 / 技能中文简介 /
+    # 经验固化精判 / 产物摘要 共用（首条消息 → 外部小模型）。
+    # - api_key 为空 = 未配置，静默跳过（手动改名/显式标题优先，不会被覆盖）。
+    # - model 可填**Claude Code 档位别名**（haiku/sonnet/opus/fable/fast…）：别名=
+    #   模型+端点+密钥都跟该档（解析见 loadn/model_tiers.py，与 Claude Code 同源）；
+    #   填具体模型名则用下面的 api_base/api_key（历史形态，默认火山方舟）。
     enabled: bool = True
     api_base: str = "https://ark.cn-beijing.volces.com/api/v3"
     api_key: str = ""
     model: str = "doubao-seed-2-0-mini-260428"
+    # 协议：空=自动（档位别名按端点形态判——Claude Code 的 ANTHROPIC_BASE_URL 是
+    # Anthropic Messages 形态；否则 OpenAI 兼容 chat/completions）。显式
+    # openai|anthropic 只对「具体模型名 + 自填端点」有意义。
+    protocol: str = ""
 
 
 @dataclass
@@ -135,6 +143,12 @@ class PlanConfig:
     # 「批准机器」的解药是自动档的判定精度与低成本修订，不是默认不规划。
     # 只作用于新建会话（存量不动）；测试树在 conftest 显式关。
     default_mode: int = 2
+    # 规划轮用哪个模型档（2026-12 档位批，用户拍板「规划轮自动用 opus 档」）：
+    # 档位名单一真源 loadn/model_tiers.py——strong=opus（默认）/main=sonnet/
+    # fast=haiku/flagship=fable，也认别名与具体模型名；空或 off=不用（跟普通轮）。
+    # 仅在会话/角色**没有显式选模**时生效（显式选择永远优先）；档位未映射时
+    # 自动回落到普通轮的模型，不报错。 Claude Code 语义对位：Opus 规划、Sonnet 执行。
+    model_tier: str = "strong"
 
 
 # W2 沙箱档位统一枚举（跨平台三方案 A/B/C 的归一）：

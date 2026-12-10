@@ -10,7 +10,6 @@ import asyncio
 import hashlib
 import re
 
-from ..config import CONFIG
 from ..util import get_logger
 
 log = get_logger(__name__)
@@ -38,10 +37,9 @@ def needs_zh(description: str) -> bool:
 
 
 async def translate_one(name: str, description: str) -> str | None:
-    """单条翻译（titlegen 未启用/未配 key 返回 None；接口失败记日志返回 None）。"""
-    from .titlegen import _chat
-    cfg = CONFIG.titlegen
-    if not (cfg.enabled and cfg.api_key):
+    """单条翻译（titlegen 通道不可用返回 None；接口失败记日志返回 None）。"""
+    from .titlegen import _chat, available
+    if not available():
         return None
     try:
         raw = await _chat(_SYSTEM, f"技能名: {name}\n描述: {description[:_MAX_DESC]}",

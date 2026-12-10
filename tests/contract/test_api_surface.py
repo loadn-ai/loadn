@@ -12,7 +12,7 @@ from loadn_webui.api.app import app
 
 # (path, "逗号排序的 method 集")——regen 脚本打 stdout，贴回来即可
 EXPECTED = [
-("/api/activity", "get"),
+    ("/api/activity", "get"),
     ("/api/admin/approvals", "get"),
     ("/api/admin/approvals/sweep", "post"),
     ("/api/admin/archive/cold", "post"),
@@ -81,6 +81,7 @@ EXPECTED = [
     ("/api/memory/version", "get"),
     ("/api/messages/{mid}", "delete,put"),
     ("/api/models", "get,post"),
+    ("/api/models/tiers", "get"),
     ("/api/models/{mid}", "delete,patch"),
     ("/api/models/{mid}/apply", "post"),
     ("/api/org", "get"),
@@ -141,6 +142,7 @@ EXPECTED = [
     ("/api/settings/engines", "put"),
     ("/api/settings/notify", "put"),
     ("/api/settings/notify/test", "post"),
+    ("/api/settings/plan", "put"),
     ("/api/settings/pricing", "put"),
     ("/api/settings/resources", "put"),
     ("/api/settings/resources/test", "post"),

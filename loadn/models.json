@@ -34,6 +34,12 @@
       "prompt_cache_ttl_s": null,
       "notes": "GLM 网关侧窗口档位以订阅为准；TTL 未知 → P1-6 按 5min 默认+可配"
     },
+    "glm-5.4": {
+      "context_window": 1000000,
+      "max_output": 131072,
+      "prompt_cache_ttl_s": null,
+      "notes": "官方模型页（docs.bigmodel.cn/cn/guide/models/glm-5.4，2026-12-11 核对）：上下文 1M、最大输出 128K；列表价与 glm-5.3 同（¥8/¥28/缓存命中 ¥2 每百万 tokens）——USD 价目未知故不填。Coding Plan 周限额用户可用额度为 glm-5.3 的 1.5 倍"
+    },
     "glm-4.6": {
       "context_window": 128000,
       "max_output": null,

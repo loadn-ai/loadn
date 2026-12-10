@@ -325,6 +325,14 @@ loadn-web init --force --base-url https://open.bigmodel.cn/api/paas/v4 --model g
 loadn-web init --force --base-url https://open.bigmodel.cn/api/anthropic --model glm-5.4 --api-key <KEY>
 ```
 
+**Already on Claude Code? Reuse its model tiers** (v0.7.90): Claude Code maps tier aliases to gateway
+models via `ANTHROPIC_DEFAULT_SONNET/OPUS/HAIKU/FABLE_MODEL` in `~/.claude/settings.json`; loadn understands
+the same aliases (single source of truth `loadn/model_tiers.py`): the session "Model" field accepts
+`sonnet` / `opus` / `haiku`; the light-model channel (auto titles, auto-continue judge, subtask tagging, …)
+follows the haiku tier with one click in Settings ("Follow Claude Code's haiku tier" — your existing config is
+kept otherwise); plan rounds default to the opus tier (`plan.model_tier`; an explicit per-session model wins).
+`loadn-web models tiers` prints the resolved table.
+
 What a fresh machine still needs to know (all of it is printed by `init`):
 
 - **Sandbox**: `security.sandbox: bwrap` is written only when `bwrap` is present; on a minimal

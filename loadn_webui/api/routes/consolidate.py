@@ -106,11 +106,11 @@ _ADJUDICATE_SYSTEM = (
 
 
 async def _llm_adjudicate(card: dict) -> dict | None:
-    """ark/doubao-mini 精判（titlegen 同配置）。未配置返回 None（回落正则）；
-    配置了但调用失败返回 {"verdict": "reject"}（fail-closed：不出卡）。"""
-    from ...config import CONFIG
-    cfg = CONFIG.titlegen
-    if not (cfg.enabled and cfg.api_key):
+    """轻量模型精判（titlegen 同通道：具体模型名或 Claude Code 档位别名均认）。
+    未配置返回 None（回落正则）；配置了但调用失败返回 {"verdict": "reject"}
+    （fail-closed：不出卡）。"""
+    from ...integrations import titlegen
+    if not titlegen.available():
         return None
     trig = str(card.get("trigger") or "")[:600]
     if not trig.strip():
@@ -120,20 +120,9 @@ async def _llm_adjudicate(card: dict) -> dict | None:
     if "## 上一轮行为" in body:
         prev = body.split("## 上一轮行为", 1)[1].split("##", 1)[0].strip()[:300]
     user = f"用户消息：\n{trig}\n\n助手上一轮输出（尾部）：\n{prev or '(无)'}"
-    import httpx
-    base = cfg.api_base.rstrip("/").removesuffix("/chat/completions")
     try:
-        async with httpx.AsyncClient(timeout=8) as cl:
-            r = await cl.post(
-                f"{base}/chat/completions",
-                headers={"Authorization": f"Bearer {cfg.api_key}"},
-                json={"model": cfg.model, "max_tokens": 120, "temperature": 0,
-                      "messages": [
-                          {"role": "system", "content": _ADJUDICATE_SYSTEM},
-                          {"role": "user", "content": user}]})
-            r.raise_for_status()
-            raw = str((r.json().get("choices") or [{}])[0]
-                      .get("message", {}).get("content") or "")
+        raw = await titlegen.chat(_ADJUDICATE_SYSTEM, user, max_tokens=120,
+                                  timeout=8, temperature=0)
         import re as _re
         m = _re.search(r"\{[^{}]*\}", raw, _re.S)
         if not m:

@@ -26,6 +26,21 @@ from loadn.util import get_logger
 log = get_logger(__name__)
 
 
+def _resolve_model_arg(model: str) -> tuple[str | None, str]:
+    """--model 的值 → (模型, 不可用理由)。
+
+    具体模型名原样；档位别名（sonnet/opus/haiku/fable…）经 loadn.model_tiers 解析
+    （来源：$LOADN_HOME/config.json tiers > 环境变量 > ~/.claude/settings.json，
+    与 Claude Code 同口径）；未映射别名 → (None, 原因)——不把 "haiku" 原样
+    发给网关（那是 400 模型不存在）。
+    """
+    from loadn import model_tiers
+    r = model_tiers.resolve(model)
+    if r.model:
+        return r.model, ""
+    return None, (r.source or "未映射")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="loadn", add_help=True)
     ap.add_argument("-p", "--print", dest="print_mode", action="store_true",
@@ -34,7 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["text", "stream-json", "json"])
     ap.add_argument("--verbose", action="store_true",
                     help="stream-json 下逐 delta 外发 stream_event（与 claude CLI 同语义）")
-    ap.add_argument("--model", default=None)
+    ap.add_argument("--model", default=None,
+                    help="模型名，或 Claude Code 档位别名（sonnet/opus/haiku/fable…）")
     ap.add_argument("--effort", dest="effort", default=None)
     ap.add_argument("--variant", dest="effort", default=None)   # 别名
     ap.add_argument("--max-turns", type=int, default=None)
@@ -123,7 +139,15 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     if args.model:
-        cfg["model"] = args.model
+        # --model 认 Claude Code 档位别名（sonnet/opus/haiku/fable…）；未映射的
+        # 别名当场说清（不把 "haiku" 原样发网关——那是 400 模型不存在）
+        _model, _why = _resolve_model_arg(args.model)
+        if _model is None:
+            print(f"loadn: --model {args.model} 是未映射的档位别名——{_why}；"
+                  "设 ANTHROPIC_DEFAULT_*_MODEL（或 $LOADN_HOME/config.json 的 "
+                  "tiers 段）后再用，或直接给模型名。", file=sys.stderr)
+            return 2
+        cfg["model"] = _model
     if args.effort:
         cfg.setdefault("extra", {})["effort"] = args.effort
 

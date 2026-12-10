@@ -21,8 +21,23 @@ const PARAM_ROWS: { key: keyof ParamsMap | string; label: string;
   { key: 'rotate_input_tokens', label: '轮换阈值（input tokens）', kind: 'num', hint: '0=禁用轮换' },
 ];
 
-/** model 输入的 datalist 常用项（可自由输入其他值） */
-const MODEL_HINTS = ['claude-opus-4-8', 'claude-sonnet-4-6', 'glm-5.3'];
+/** model 输入的联想项：Claude Code 档位别名 + 常用具体模型名（可自由输入其他值）。
+ *  档位别名启动后从 /api/models/tiers 补全——只列已映射的档，免得选了个未映射的。 */
+const MODEL_HINTS = ['sonnet', 'opus', 'haiku', 'fable', 'glm-5.4[1m]', 'glm-5.4', 'glm-5.3',
+  'claude-sonnet-4-6', 'claude-opus-4-8'];
+let tierHintsCache: string[] | null = null;
+let tierHintsReq: Promise<string[]> | null = null;
+function loadTierHints(): Promise<string[]> {
+  if (tierHintsReq) return tierHintsReq;
+  tierHintsReq = api<{ tiers: { tiers: { alias: string; model: string | null }[] } }>('/api/models/tiers')
+    .then(d => {
+      const mapped = (d.tiers?.tiers ?? []).filter(r => r.model).map(r => r.alias);
+      tierHintsCache = [...new Set([...mapped, ...MODEL_HINTS])];
+      return tierHintsCache;
+    })
+    .catch(() => MODEL_HINTS);
+  return tierHintsReq;
+}
 
 function fmtVal(k: string, v: unknown): string {
   if (v == null) {
@@ -251,6 +266,9 @@ function ParamsSection() {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [base, setBase] = useState<Record<string, string>>({});   // PP-6：服务端真相快照（脏判定基准）
   const [busy, setBusy] = useState(false);
+  // 模型联想：已映射的 Claude Code 档位别名在前（与 Claude Code 同口径，下一轮生效）
+  const [hints, setHints] = useState<string[]>(tierHintsCache ?? MODEL_HINTS);
+  useEffect(() => { void loadTierHints().then(setHints); }, []);
 
   // extras 变化（打开会话 / PATCH 后重拉）→ 草稿回服务端真相
   useEffect(() => {
@@ -312,7 +330,7 @@ function ParamsSection() {
           )}
           {r.key === 'model' && (
             <datalist id="props-model-hints">
-              {MODEL_HINTS.map(m => <option key={m} value={m} />)}
+              {hints.map(m => <option key={m} value={m} />)}
             </datalist>
           )}
           {has && (

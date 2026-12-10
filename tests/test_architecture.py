@@ -57,3 +57,22 @@ def test_no_string_form_bypass():
                         violations.append(f"{py.relative_to(REPO)}: 动态导入痕迹")
                         break
     assert not violations, "疑似动态导入绕过进程边界:\n" + "\n".join(violations)
+
+
+# 引擎与 webui 的共用件（webui 允许 import）：自身必须保持引擎中立——
+# 它若 import 引擎内部模块，等于给 webui 开了一条绕过铁律的旁路。
+SHARED_MODULES = ("loadn/model_tiers.py",)
+
+
+def test_shared_modules_stay_engine_neutral():
+    """共用件不得触碰 loadn.core/tools/providers/persistence/supervisor/cli/mcp。"""
+    banned = FORBIDDEN["loadn_webui"]
+    violations: list[str] = []
+    for rel in SHARED_MODULES:
+        py = REPO / rel
+        assert py.exists(), f"共用件缺失：{rel}"
+        for imp in _imports_of(ast.parse(py.read_text(errors="replace"))):
+            for b in banned:
+                if imp == b or imp.startswith(b + "."):
+                    violations.append(f"{rel}: import {imp}")
+    assert not violations, "共用件把引擎内部模块带给了 webui:\n" + "\n".join(violations)

@@ -5,6 +5,38 @@
 
 ## [Unreleased]
 
+- **新增：模型档位与 Claude Code 同口径（2026-12-11）**。Claude Code 用四个档位别名描述模型
+  （`ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU,FABLE}_MODEL`，旧名 `ANTHROPIC_SMALL_FAST_MODEL` 同 haiku 档；
+  另有 `ANTHROPIC_MODEL` 一刀切兜底、`CLAUDE_CODE_SUBAGENT_MODEL` 子代理——本机这版 CLI 二进制核对）。
+  此前 loadn 引擎只读 sonnet 档当主模型、haiku/opus/fable 被忽略，小模型（`small_model`）只认
+  `$LOADN_HOME/config.json`——压缩摘要/记忆抽取/压缩后反思/引擎侧标题 4 处都在用主模型；webui 的
+  轻量调用（会话命名/自动续跑判定/子任务打标/技能中文简介/经验固化精判/产物摘要）走独立的
+  `titlegen` 通道、与 Claude 配置零对应。本批：
+  - 新增 `loadn/model_tiers.py`（引擎与 webui 共用件；`tests/test_architecture.py` 对赌它不触碰引擎
+    内部模块）：`main/strong/fast/flagship/subagent` ↔ `sonnet/opus/haiku/fable/inherit`，解析序
+    `$LOADN_HOME/config.json` 的 `tiers` > 环境变量 > `~/.claude/settings.json` env；未映射别名给 None
+    （不臆造内置模型 ID，也不把 `"haiku"` 原样发网关）。**实测口径**（claude CLI）：档位变量 >
+    `ANTHROPIC_MODEL` > 内置默认；`--model default` ≡ sonnet 档；settings 顶层 `model` 是未映射别名时
+    Claude Code 用内置模型、loadn 引擎不跟随（诊断命令如实提示）。
+  - 引擎：`provider_config` 的 `small_model` 未显式配置时取 haiku 档；子代理/数字员工 frontmatter
+    `model:` 与 `loadn --model` 认别名（未映射当场报错）；模型目录补 `glm-5.4`（官方：上下文 1M、
+    最大输出 128K）。
+  - 轻量通道：`titlegen.model` 可填档位别名（模型+端点+密钥都跟该档），新增 `titlegen.protocol`
+    （留空自动：`…/api/anthropic` → Anthropic Messages，否则 OpenAI 兼容）；六处消费点统一经
+    `titlegen.available()` 判可用。真实端点冒烟：Z.AI Anthropic 形态 + glm-5.4，1.3–3.4s 出标题。
+  - 会话/规划轮：会话属性面板「模型」、`profile.model`、`engines.<e>.model`、`claude.model` 认别名，
+    解析成具体模型再下发；**规划轮默认用 opus 档**（`plan.model_tier`，会话显式选模优先，未映射自动
+    回落；管理面可切，`PUT /api/settings/plan`）。
+  - 可见性：`loadn-web models tiers`、`GET /api/models/tiers`（不含密钥）；管理面轻量模型卡内嵌档位表 +
+    「跟 Claude Code 的 haiku 档」一键 + 协议选择，引擎卡新增「规划轮模型档」；属性面板模型联想列出
+    已映射档位。
+  - **默认不改变生产**：升级后轻量通道仍是原具体模型名；切到 haiku 档须在管理面点一次。
+  - 测试：新增 `tests/test_model_tiers.py`（20）、`tests/test_titlegen_tiers.py`（13）、
+    `tests/test_turn_model.py`（5，含假引擎 argv 端到端：规划轮 `--model` = opus 档模型、批准后的
+    执行轮不带、属性面板填 `haiku` → 解析后的具体模型）+ 既有集扩展；API 契约快照 +2 端点；管理面
+    真实浏览器端到端 12/12（临时实例：点「跟 haiku 档」→ 回显 `glm-5.4 / anthropic`，会话标题由该档
+    生成，console 零 error）。文档：CONFIG 新增「模型档位」节、EXTENDING 环境变量清单、ATTACK_SURFACE。
+
 ## [0.7.89] - 2026-12-09
 
 - **修复：全新环境从安装到能用（2026-12-08 python:3.12-slim 容器按 README 实证）**。安装

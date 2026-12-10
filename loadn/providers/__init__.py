@@ -148,6 +148,17 @@ def provider_config() -> dict:
 
     if not cfg["provider"]:
         cfg["provider"] = "anthropic"
+
+    # small_model 未显式配置 → 跟 Claude Code 的小快档（haiku；旧名
+    # ANTHROPIC_SMALL_FAST_MODEL 同义；来源序 env > ~/.claude/settings.json，见
+    # loadn/model_tiers.py）。压缩摘要/记忆抽取/压缩后反思/引擎侧标题由此用上
+    # 小模型；档位也没映射 → 保持 None（=主模型，行为同旧）。config.json 的
+    # small_model 在上面已写入，这里不会覆盖。
+    if not cfg.get("small_model"):
+        from loadn import model_tiers
+        sm = model_tiers.resolve_model("fast")
+        if sm:
+            cfg["small_model"] = sm
     return cfg
 
 

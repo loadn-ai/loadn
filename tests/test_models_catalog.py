@@ -47,6 +47,21 @@ def test_variant_overrides_window():
     assert models_mod.lookup("claude-opus-4-8").variant_window is None
 
 
+def test_glm_54_official_window():
+    """glm-5.4：官方模型页（2026-12-11 核对）上下文 1M、最大输出 128K。
+
+    Claude Code 的 haiku 档常被指到裸名 glm-5.4（不带 [1m]）——目录里有它，
+    小模型/主模型才不会按保守 128k 估窗。
+    """
+    s = models_mod.lookup("glm-5.4")
+    assert s.context_window == 1_000_000 and s.max_output == 131_072
+    assert s.variant_window is None and s.prompt_cache_ttl_s is None
+    s2 = models_mod.lookup("glm-5.4[1m]")
+    assert s2.name == "glm-5.4" and s2.context_window == 1_000_000
+    assert s2.variant_window == 1_000_000
+    assert _window_of("glm-5.4") == 1_000_000
+
+
 def test_unknown_model_fallback_with_warning(caplog):
     with caplog.at_level("WARNING", logger="loadn.core.models"):
         assert models_mod.window_of("totally-unknown-9") == FALLBACK_WINDOW

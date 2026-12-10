@@ -177,8 +177,8 @@ async def ensure_summaries(sid: str, limit: int = 8) -> int:
     - titlegen 未启用/调用失败：静默降级（filename 标题兜底），不阻塞主流程
     - 同会话并发去重（_SUMMARY_INFLIGHT）；多语言化时把 prompt 语言抽配置
     """
-    from .config import CONFIG
-    if not (CONFIG.titlegen.enabled and CONFIG.titlegen.api_key):
+    from .integrations import titlegen
+    if not titlegen.available():
         return 0
     if sid in _SUMMARY_INFLIGHT:
         return 0

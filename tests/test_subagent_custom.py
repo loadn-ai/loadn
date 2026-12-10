@@ -126,6 +126,59 @@ async def test_custom_type_model_factory(tmp_path: Path):
     assert seen == ["glm-5.3-flash"]
 
 
+def test_subagent_model_alias_resolution(tmp_path, monkeypatch):
+    """frontmatter `model:` 认 Claude Code 档位别名（loadn/model_tiers.py）。
+
+    未映射别名 / inherit / 空 → 主模型——此前 "haiku" 会被原样当模型名发给网关
+    （400 模型不存在）。
+    """
+    from loadn import model_tiers
+    from loadn.core.build import _subagent_model
+    fake_home = tmp_path / "fakehome-alias"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
+    monkeypatch.setenv("LOADN_HOME", str(tmp_path / "lh-alias"))
+    (tmp_path / "lh-alias").mkdir()
+    for v in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+              "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL",
+              "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_MODEL"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.4")
+    model_tiers.reset_cache()
+    assert _subagent_model("haiku", "main-x") == "glm-5.4"
+    assert _subagent_model("opus", "main-x") == "main-x"        # 未映射 → 主模型
+    assert _subagent_model("inherit", "main-x") == "main-x"
+    assert _subagent_model("", "main-x") == "main-x"
+    assert _subagent_model("glm-5.3-flash", "main-x") == "glm-5.3-flash"
+
+
+async def test_build_agent_resolves_agent_model_alias(tmp_path, monkeypatch):
+    """build_agent 集成：agent 定义 `model: haiku` → 子代理 provider 拿到解析后的
+    具体模型（不是别名串）。"""
+    from loadn import model_tiers
+    from loadn.core.build import build_agent
+    fake_home = tmp_path / "fakehome-alias2"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
+    monkeypatch.setenv("LOADN_HOME", str(tmp_path / "lh-alias2"))
+    (tmp_path / "lh-alias2").mkdir()
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.4")
+    model_tiers.reset_cache()
+    _agent_md(tmp_path / ".claude" / "agents" / "quick.md",
+              "快枪手。", name="quick", model="haiku")
+    seen: list = []
+
+    def _fake_build_provider(c):
+        seen.append(c.get("model"))
+        return H.ScriptedProvider([H.text_round("ok")])
+
+    monkeypatch.setattr("loadn.core.build.build_provider", _fake_build_provider)
+    bundle = await build_agent(tmp_path, cfg={"provider": "fake", "model": "main-x"})
+    out = await bundle.core.subagents.task("干活", subagent_type="quick")
+    assert out.startswith("ok")
+    assert "glm-5.4" in seen and "haiku" not in seen
+
+
 def test_builtin_types_still_default(tmp_path: Path):
     mgr = _mk_mgr(tmp_path)
     assert set(SUBAGENT_TYPES) <= set(mgr.types)

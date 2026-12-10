@@ -909,6 +909,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_t = sub.add_parser("token", help="API token 管理（W0）")
     p_t.add_argument("action", choices=["show", "rotate"])
+
+    # 模型档位诊断（2026-12 档位批）：与 Claude Code 同口径的别名→模型映射
+    p_m = sub.add_parser("models", help="模型档位诊断（Claude Code 的 fable/opus/sonnet/haiku 档怎么映射）")
+    m_sub = p_m.add_subparsers(dest="mcmd", required=True)
+    m_sub.add_parser("tiers", help="打印档位表 + 轻量通道/规划轮档位的解析结果（不含密钥）")
     sub.add_parser("kill-all",
                    help="全局熔断：停全部活跃 turn+暂停调度（W6.4）")
     sub.add_parser("kill-all-clear",
@@ -1038,6 +1043,23 @@ def main(argv: list[str] | None = None) -> int:
             return backup_mod.cmd_backup_verify(args.date or None)
         if args.bkcmd == "restore":
             return backup_mod.cmd_backup_restore(args.date)
+    if args.cmd == "models":
+        from loadn import model_tiers
+
+        from . import settings_admin
+        from .integrations import titlegen
+        if args.mcmd == "tiers":
+            print(model_tiers.format_table(model_tiers.table()))
+            d = titlegen.describe()
+            r = d.get("resolved")
+            print(f"轻量模型通道：model={d['model']!r} → "
+                  + (f"{r['model']}（{r['protocol']}，{r['source']}）" if r
+                      else "不可用（未启用/档位未映射/缺端点密钥）"))
+            pv = settings_admin.plan_view()
+            print(f"规划轮模型档：{pv['model_tier'] or '（关）'}"
+                  + (f" → {pv['model_tier_resolved']}" if pv["model_tier_resolved"]
+                      else ("（未映射，规划轮跟普通轮）" if pv["model_tier"] else "")))
+            return 0
     if args.cmd == "policy-check":
         from .security.policy import policy_check_hook
         return policy_check_hook(sys.stdin.read())

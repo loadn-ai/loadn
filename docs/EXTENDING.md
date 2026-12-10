@@ -60,6 +60,16 @@ tests/contract/ 有对赌用例——第三方引擎建议在自己仓库里跑�
    / `LOADN_PROVIDER`（`anthropic` | `openai` | `fake` | loadn.ext 注册名）
 4. `~/.claude/settings.json` 的 env 段（已有网关配置原样复用）
 
+模型档位（v0.7.90，与 Claude Code 同口径；单一真源 `loadn/model_tiers.py`）：
+
+- `--model` / `LOADN_MODEL` 认 Claude Code 档位别名 `sonnet`/`opus`/`haiku`/`fable`（及 loadn 语义名
+  `main`/`strong`/`fast`/`flagship`、`inherit`）；解析序 `$LOADN_HOME/config.json` 的 `tiers` 段 >
+  环境变量 `ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU,FABLE}_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` >
+  `~/.claude/settings.json` env；未映射别名直接报错（不把 `"haiku"` 原样发网关）。
+- `small_model` 未显式配置时取 haiku 档（压缩摘要/记忆抽取/压缩后反思/标题用小模型）。
+- 子代理/数字员工 frontmatter `model:` 同样认别名，`inherit`=跟随主模型。
+- `[1m]` 等窗口变体后缀解析时保留（取窗口），发请求前剥掉（`providers.api_model_name`）。
+
 凭据管理子命令：`loadn auth login|refresh|logout|status|check
 [--credentials]`——token 经 getpass 输入（不进 shell 历史），只落
 auth.json（0600，挂载面零命中）+ 平台 vault 加密同步（装了 loadn-web

@@ -24,6 +24,7 @@
 |---|---|---|---|---|
 | GLM-5.3（glm-5.3[1m]） | 引擎主 LLM（Z.AI 网关 CC 伪装通道） | open.bigmodel.cn | ~/.claude/settings.json env（M1） | 代理 enforce 白名单 |
 | doubao-seed-2-0-mini | titlegen/vlm | ark.cn-beijing.volces.com | config.yaml titlegen.api_key（控制域） | 控制域直连（待代理收编） |
+| glm-5.4（haiku 档） | titlegen 轻量通道（仅当 `titlegen.model` 设为档位别名，如 `haiku`；默认不切） | open.bigmodel.cn（Anthropic Messages 形态） | ~/.claude/settings.json env（M1 同源；密钥只进请求头） | 控制域直连（同引擎出口） |
 | bocha/zhipu 搜索 | r search | api.bochaai.cn / open.bigmodel.cn | config.yaml resources（控制域） | 控制域直连 |
 | 2captcha/capsolver | 打码 | 2captcha.com 等 | 同上 | 同上 |
 | AIO 沙箱 VLM/OCR | 文档解析 | 本机 21111 | config resources | 本机回环 |

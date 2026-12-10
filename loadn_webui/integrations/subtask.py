@@ -14,7 +14,6 @@ import asyncio
 import json
 import re
 
-from ..config import CONFIG
 from ..util import get_logger
 
 log = get_logger(__name__)
@@ -107,11 +106,11 @@ async def _decide(sid: str, user_text: str, *,
     shadow：dry-run 的影子列表（不读库）——否则预览每轮都看到「尚无子任务」，
     全部误判为新建（真实回填是增量可见的，并入行为必须模拟出来才可验收）。
     """
-    cfg = CONFIG.titlegen
     text = _clean_text(user_text)
-    if not (cfg.enabled and cfg.api_key and text):
-        return None, []
     from . import titlegen
+    # 可用性单点在 titlegen.available()（具体模型名看 api_key；档位别名看是否已映射）
+    if not (text and titlegen.available()):
+        return None, []
 
     if shadow is None:
         from .. import db as db_mod

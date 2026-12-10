@@ -347,6 +347,42 @@ def _plan_round_prompt(base: str, pq: dict) -> str:
 _PLAN_ROUND_DISALLOW = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Task")
 
 
+def _turn_model(engine_name: str, explicit: str | None, plan_round: bool) -> str | None:
+    """本轮下发给引擎的 --model（None=不带，引擎/CLI 用自己的默认）。
+
+    解析序（2026-12 档位批，别名名单一真源 loadn/model_tiers.py）：
+    1) 会话/角色**显式选模**（属性面板 params.model / profile.model）：认 Claude Code
+       档位别名（sonnet/opus/haiku/fable…），具体模型名原样；
+    2) 规划轮：用 CONFIG.plan.model_tier 档（默认 strong=opus，规划要深度推理）
+       ——会话没显式选模时才生效；档位未映射 → 落到 3)；
+    3) 引擎默认（claude.model / engines.<e>.model）：认别名。
+    未映射别名沿用原值并打日志（claude CLI 自己认别名；loadn 引擎会给出明确报错）。
+    """
+    from loadn import model_tiers
+
+    def _one(name: str | None, what: str) -> str | None:
+        n = (name or "").strip()
+        if not n:
+            return None
+        m = model_tiers.apply_alias(n)
+        if m is None and model_tiers.is_alias(n):
+            log.warning("%s 的档位别名 %r 未映射（沿用原值下发）", what, n)
+            return n
+        return m
+
+    chosen = _one(explicit, "会话显式选模")
+    if chosen:
+        return chosen
+    tier = (getattr(CONFIG.plan, "model_tier", "") or "").strip()
+    if plan_round and tier and tier.lower() != "off":
+        m = _one(tier, "规划轮档位")
+        if m and not model_tiers.is_alias(m):
+            log.info("规划轮用模型档位 %s → %s", tier, m)
+            return m
+    default = CONFIG.claude.model or getattr(CONFIG.engines, engine_name).model
+    return _one(default, "引擎默认模型")
+
+
 def _plan_round_mark(ws) -> Path:
     return ws / ".loadn" / "plan-round.json"
 
@@ -651,7 +687,10 @@ class Engine:
             if qsess["project_id"]:
                 db_mod.update_project(c, qsess["project_id"])
             # 自动标题：标记在（未显式命名/未手动改名/尚未成功过）→ 后台生成
-            want_title = CONFIG.titlegen.enabled and CONFIG.titlegen.api_key \
+            # （通道可用性单点在 titlegen.available()：具体模型名看 api_key，
+            # 档位别名看是否已映射）
+            from .integrations import titlegen as _titlegen_mod
+            want_title = _titlegen_mod.available() \
                 and db_mod.kv_get(c, f"title_auto:{sid}") is not None
         # 三轮修（backlog 清）：publish 失败（事件库抖动）不再上抛——原
         # 异常发生在 create_turn 之后、入队之前：turn 行永久 queued 无
@@ -921,9 +960,12 @@ class Engine:
             if is_plan_round:
                 _set_plan_round_mark(ws_mod.ws_of(sid), tid,
                                      float(eff["timeout_s"] or 0) + 120.0)
+            # 模型档位（2026-12 档位批）：显式选模 > 规划轮用 opus 档 > 引擎默认；
+            # 别名解析成具体模型再下发（解析序见 _turn_model）
+            turn_model = _turn_model(spec.name, eff["model"], is_plan_round)
             call = TurnCall(
                 prompt=prompt, cwd=Path(sess["workspace"]), session_id=claude_sid,
-                resume=resume, effort=eff["effort"], model=eff["model"],
+                resume=resume, effort=eff["effort"], model=turn_model,
                 timeout_s=eff["timeout_s"], stall_timeout_s=eff["stall_timeout_s"],
                 max_turns=eff["max_turns"],
                 engine=spec.name, rotate_input_tokens=eff["rotate_input_tokens"],

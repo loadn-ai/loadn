@@ -25,6 +25,12 @@ def put_run(body: dict):
         return settings_admin.put_run(body)
     except Exception as e:  # noqa: BLE001
         raise _http_err(e)
+@router.put("/settings/plan")
+def put_plan(body: dict):
+    try:
+        return settings_admin.put_plan(body)
+    except Exception as e:  # noqa: BLE001
+        raise _http_err(e)
 @router.put("/settings/convergence")
 def put_convergence(body: dict):
     try:

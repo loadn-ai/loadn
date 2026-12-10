@@ -14,14 +14,14 @@
 | `run` | 并发与事件 | `max_concurrent_turns`、`replay_max_events`、`events_retain_days` |
 | `server` | 监听与认证 | `host`/`port`/`token`/`admin_token`/`extra_hosts`（非 127.0.0.1 强制 token）。**`token` 留空 ≠ 免认证**：`serve` 启动时机生 token 写 `var/server_token`（0600）并给 14 天宽限——宽限内未认证请求放行+限流告警，到期 401；人配 `token` 则立即强制认证。查看/轮换：`loadn-web token show` / `token rotate`（重启生效）。管理面写操作始终要求 admin 头（`admin_token` 留空=复用 `token`），**无宽限**；`extra_hosts` 为 Host 白名单追加（反代域名） |
 | `mcp` | 全局 MCP servers | `servers`（.mcp.json 的 mcpServers 格式） |
-| `titlegen` | 会话自动标题 | `enabled`（默认 true）/`api_base`/`api_key`/`model`——首条消息经小模型生成标题；`api_key` 空=未配置，静默跳过；手动改名不被覆盖。`resources.vlm_*` 留空时继承此处 |
+| `titlegen` | 轻量模型通道（自动标题/自动续跑判定/子任务打标/技能简介/经验固化精判/产物摘要） | `enabled`（默认 true）/`api_base`/`api_key`/`model`/`protocol`。`model` 填**具体模型名**=用 `api_base`+`api_key`（默认火山方舟，`api_key` 空=未配置静默跳过）；填 **Claude Code 档位别名**（`haiku` 等）=模型+端点+密钥都跟该档（见「模型档位」节）。手动改名不被覆盖；`resources.vlm_*` 留空时继承此处的 `api_base`/`api_key` |
 | `resources` | 外部资源接入 | OCR/沙箱/CDP/代理/搜索/邮箱等端点与**非密**配置；密钥走保险库（内建资源键与自定义服务 `svc:<name>`，不落 yaml——启动时明文一次性迁入 vault 并清空 yaml 字段） |
 | `notify` | 运维通知 | bark/serverchan/telegram + 事件开关（`events.on_error`/`on_scheduled`/`on_turn_done`） |
 | `share` | 产物分享 | `base_url`（空=未启用） |
 | `channels` | Telegram 双向对话渠道 | `telegram_enabled`/`telegram_allow`（chat_id 白名单，fail-closed：非白名单忽略+审计）；bot token 只进保险库。经管理面 `PUT /api/admin/channels` 写入并热生效（启停即起/停轮询线程） |
 | `pricing` | 成本页价目 | `api`/`plan_credits`（覆盖即整表替换）、`usd_cny`（0=内置 7.1） |
 | `security` | 安全平面（下节详表） | — |
-| `plan` | 规划模式默认档 | `default_mode`（新会话初值：`0`=关 / `1`=一律先规划 / `2`=自动，默认 `2`；非这三值拒绝启动） |
+| `plan` | 规划模式默认档 + 规划轮模型档 | `default_mode`（新会话初值：`0`=关 / `1`=一律先规划 / `2`=自动，默认 `2`；非这三值拒绝启动）、`model_tier`（规划轮用哪个模型档，默认 `strong`=opus 档；空/`off`=不用） |
 
 > 认证补充：中间件在 `server.token` 为空时整站放行（含管理面），但 `serve` 启动即机生 token，运行中的服务不会停留在该态——「留空」的实际语义是上面的 14 天宽限，不是长期免认证。
 
@@ -30,12 +30,45 @@
 ```yaml
 plan:
   default_mode: 2        # 0=关 | 1=一律先规划 | 2=自动（任务形态值得规划才进规划轮）
+  model_tier: strong      # 规划轮模型档：strong=opus 档（默认）| main=sonnet 档 | fast=haiku 档 | flagship=fable 档 | 空/off=不用
 ```
 
 - 作用于**所有建会话入口**（Web / 调度 / webhook / 渠道都走 `workspace.create_session` 汇聚点，v0.7.88 未发版 main 起显式写入）；`POST /api/sessions` 的 `body.plan_mode` 可显式覆盖（含 `0`）。
 - 2026-11-23 起默认 `2`（自动）：反转 rev22 的「默认关」——生产 289 个会话里 287 个从未开启，规划能力等于不存在。「沦为批准机器」的顾虑由自动档的判定精度与计划卡上的放弃/打回来化解，而不是默认不规划。
 - **2026-12-07（v0.7.88 未发版，main）：会话头部的 📋 规划按钮已去掉**——用户拍板「规划按钮去掉，默认就应该是自动规划」。档位仍可经 `PATCH /api/sessions/{sid} {plan_mode}` / 建会话 `body.plan_mode` / 本配置键设置；存量 `plan_mode=0`（关）由 DB rev25 一次性归 2（生产当日 305 个会话，kv `plan_mode_rev25` 保证只跑一次）。
 - 定时唤醒、审批码注回等**平台通知不参与规划判定**（`submit(no_plan=True)`），值守/巡检类会话不会被规划轮劫持。
+- **规划轮模型档（2026-12-11，v0.7.90）**：`plan.model_tier`（默认 `strong`=opus 档）——会话/角色**没有显式选模**时，规划轮下发该档解析出的具体模型（Claude Code 语义对位：Opus 规划、Sonnet 执行）；档位未映射自动回落普通轮模型，不报错。管理面「设置 → 引擎与模型 → 规划轮模型档」可切（`PUT /api/settings/plan {"model_tier": "strong|main|fast|flagship|off"}`，即时生效）。
+
+## 模型档位（与 Claude Code 同口径，v0.7.90）
+
+Claude Code 用四个**档位别名**描述模型，每个别名经环境变量指向第三方网关的模型 ID；loadn 认同一套别名，单一真源 `loadn/model_tiers.py`：
+
+| 档位别名 | loadn 语义 | Claude Code 环境变量 | 典型用途 |
+|---|---|---|---|
+| `sonnet`（`default` 同义） | `main` 主对话 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | 日常主模型；loadn 引擎的主模型口径 |
+| `opus` | `strong` 高强度 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | 规划轮默认档（`plan.model_tier`） |
+| `haiku` | `fast` 小快 | `ANTHROPIC_DEFAULT_HAIKU_MODEL`（旧名 `ANTHROPIC_SMALL_FAST_MODEL`） | 轻量通道（`titlegen.model: haiku`）、loadn 引擎小模型（压缩摘要/记忆抽取/标题） |
+| `fable` | `flagship` 旗舰 | `ANTHROPIC_DEFAULT_FABLE_MODEL` | 仅解析，loadn 不主动使用 |
+| `inherit` / `CLAUDE_CODE_SUBAGENT_MODEL` | `subagent` 子代理 | `CLAUDE_CODE_SUBAGENT_MODEL`（`inherit`=跟随主） | 子代理/数字员工 frontmatter `model:` 缺省 |
+
+- **解析序**：`$LOADN_HOME/config.json` 的 `tiers` 段 > 进程环境变量 > `~/.claude/settings.json` 的 `env` 块。未映射别名 → 不可用/回落（不臆造内置模型 ID，也不把 `"haiku"` 原样发给网关）。
+- **实测口径（2026-12-11，本机 claude CLI）**：档位变量 > `ANTHROPIC_MODEL` > 内置默认；`--model default` ≡ sonnet 档。settings 顶层 `"model"`（/model 选的档）是 Claude Code「不带 --model」时的主模型——若它是未映射别名（如 `fable`），Claude Code 会用其内置模型，**loadn 引擎不跟随**（仍取 sonnet 档）；诊断命令会如实提示。
+- **`[1m]` 后缀**是客户端窗口变体标记（1M 上下文）：解析时保留（loadn 引擎按它取窗口），发请求前剥掉（`providers.api_model_name` / 轻量通道同）。
+
+**各处怎么用档位**：
+
+| 位置 | 写法 | 说明 |
+|---|---|---|
+| 会话属性面板「模型」/ `profile.model` / `engines.<e>.model` / `claude.model` | 别名或具体模型名 | 下一 turn 下发解析后的具体模型（`--model`）；未映射别名沿用原值并打日志 |
+| `titlegen.model` | 别名（如 `haiku`） | 轻量通道的模型+端点+密钥都跟该档；协议按端点形态自动（`…/api/anthropic` → Anthropic Messages，否则 OpenAI 兼容）；管理面有「跟 Claude Code 的 haiku 档」一键按钮，改回具体模型名即回退 |
+| `plan.model_tier` | `strong`/`main`/`fast`/`flagship` | 规划轮模型档（见 plan 段） |
+| 子代理/数字员工 `model:` | 别名或 `inherit` | loadn 引擎解析；claude 引擎由 CLI 自己解析 |
+| `loadn --model` / `LOADN_MODEL` | 别名 | loadn 引擎：`--model sonnet` 认别名；未映射别名当场报错 |
+| loadn 引擎小模型 | （无需配置） | `small_model` 未显式配置时自动取 haiku 档；`$LOADN_HOME/config.json` 的 `small_model` 仍最高优先 |
+
+**诊断**：`loadn-web models tiers` 打印档位表（来源与解析链）、轻量通道与规划轮档位的解析结果；`GET /api/models/tiers` 同内容（不含密钥）；管理面「设置 → 基础」的轻量模型卡内嵌档位表与解析结果。
+
+**默认不改变生产**：升级后轻量通道仍是原来的具体模型名（火山方舟 doubao mini）；要切到 haiku 档须在管理面点一次或 `PUT /api/settings/titlegen {"model": "haiku"}`。密钥只进请求头，不落 yaml、不进日志。
 
 ## 自动续跑（会话开关，非 config.yaml 键）
 

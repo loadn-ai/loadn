@@ -295,6 +295,13 @@ loadn-web init --force --base-url https://open.bigmodel.cn/api/paas/v4 --model g
 loadn-web init --force --base-url https://open.bigmodel.cn/api/anthropic --model glm-5.4 --api-key <KEY>
 ```
 
+**已经在用 Claude Code？模型档位直接复用**（v0.7.90）：Claude Code 在 `~/.claude/settings.json` 里用
+`ANTHROPIC_DEFAULT_SONNET/OPUS/HAIKU/FABLE_MODEL` 把「档位别名」指到网关模型，loadn 认同一套别名
+（单一真源 `loadn/model_tiers.py`）：会话属性面板的「模型」可以填 `sonnet` / `opus` / `haiku`；
+轻量模型通道（自动标题、自动续跑判定、子任务打标等）在管理面点「跟 Claude Code 的 haiku 档」即切到
+小快档（不点则保持原配置）；规划轮默认用 opus 档（`plan.model_tier`，会话显式选了模型时以会话为准）。
+`loadn-web models tiers` 打印档位表与解析结果。
+
 全新机器上还需要知道的几件事（`init` 输出里都有提示）：
 
 - **沙箱**：检测到 `bwrap` 才写 `security.sandbox: bwrap`；Debian/Ubuntu 最小安装没有它时写

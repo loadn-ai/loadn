@@ -130,7 +130,8 @@ async def build_agent(cwd: Path, *, session_id: str | None = None,
             registry=registry, provider_factory=lambda: build_provider(cfg),
             cwd=cwd, session_id=session.session_id,
             extra_types=load_agent_defs(cwd, loadn_home() / "agents"),
-            model_provider_factory=lambda m: build_provider({**cfg, "model": m}))
+            model_provider_factory=lambda m: build_provider(
+                {**cfg, "model": _subagent_model(m, cfg.get("model"))}))
         tools["Task"] = TaskTool(mgr)
     # P2-4：Runtime Task 注册表面（agent 与宿主都可枚举/取消）
     from loadn.core.task_tools import TaskCancelTool, TaskListTool
@@ -189,3 +190,17 @@ def _window_of(model: str) -> int:
     """上下文窗口：目录 > [Nm] 变体覆盖 > 保守 fallback 128k+warning。"""
     from loadn.core import models as models_mod
     return models_mod.window_of(model)
+
+
+def _subagent_model(frontmatter_model: str | None, main_model: str | None) -> str | None:
+    """子代理/数字员工 frontmatter `model:` → 实际模型。
+
+    与 Claude Code 对位：认档位别名（haiku/sonnet/opus/fable/fast…，解析见
+    loadn/model_tiers.py）、`inherit`=跟随主模型、具体模型名原样。未映射别名
+    回落主模型——此前把 "haiku" 原样发给网关会 400 模型不存在。
+    """
+    from loadn import model_tiers
+    m = (frontmatter_model or "").strip()
+    if not m or m.lower() == "inherit":
+        return main_model
+    return model_tiers.apply_alias(m, fallback=main_model)

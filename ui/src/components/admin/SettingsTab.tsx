@@ -12,6 +12,19 @@ import { askConfirm } from '../../stores/confirm';
 interface TitleGenCfg {
   enabled: boolean; api_base: string; model: string;
   api_key_set: boolean; api_key_hint: string;
+  protocol?: string; available?: boolean;
+  resolved?: { model: string; protocol: string; source: string } | null;
+}
+/** 模型档位（与 Claude Code 同口径，loadn/model_tiers.py）：GET /api/models/tiers */
+interface TierRow { tier: string; alias: string; model: string | null; source: string; chain: string }
+interface TiersData {
+  tiers: TierRow[]; default: { model: string | null; source: string };
+  claude_model: { model: string; resolved: string | null; note: string };
+  override: { var: string; model: string }; settings: { path: string; present: boolean };
+}
+interface PlanCfg {
+  default_mode: number; model_tier: string; model_tier_resolved: string | null;
+  model_tier_source: string; aliases: string[];
 }
 interface PerEngineCfg { bin: string; model: string; provider: string; enabled: boolean; extra_args: string[]; override?: boolean }
 interface EnginesCfg {
@@ -93,6 +106,8 @@ export default function SettingsTab() {
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const [loadErr, setLoadErr] = useState('');
   const [testing, setTesting] = useState(false);
+  const [tiers, setTiers] = useState<TiersData | null>(null);
+  const [plan, setPlan] = useState<PlanCfg | null>(null);
 
   // AC-5.2 脏状态保护：任意输入事件（容器 capture，覆盖全部子卡控件）记
   // lastEdit，任一保存成功 bump lastSaved——dirty = lastEdit > lastSaved。
@@ -129,6 +144,10 @@ export default function SettingsTab() {
       setApiRows(rowsFromTable(d.pricing.api, 'cache_read'));
       setPlanRows(rowsFromTable(d.pricing.plan_credits, 'cache_input'));
       setSrv(d.server);
+      setPlan((d as { plan?: PlanCfg }).plan ?? null);
+      // 档位表独立拉（非管理面致命项：失败只是不显示档位行）
+      api<{ tiers: TiersData; plan: PlanCfg }>('/api/models/tiers')
+        .then(x => { setTiers(x.tiers); if (x.plan) setPlan(x.plan); }, () => setTiers(null));
       setLoadErr('');
     } catch (e) { setLoadErr(`设置加载失败：${e instanceof Error ? e.message : e}`); }  // 早退分支必须区分错误态
   }
@@ -137,15 +156,47 @@ export default function SettingsTab() {
     if (!tg) return;
     try {
       const body: Record<string, unknown> = {
-        enabled: tg.enabled, api_base: tg.api_base, model: tg.model,
+        enabled: tg.enabled, api_base: tg.api_base, model: tg.model, protocol: tg.protocol ?? '',
       };
       if (keyInput.trim()) body.api_key = keyInput.trim();
       const d = await api<{ titlegen: TitleGenCfg }>('/api/settings/titlegen', {
         method: 'PUT', body: JSON.stringify(body) });
       setTg(d.titlegen); setKeyInput('');
-      setMsg({ t: '自动标题设置已保存（即时生效）' });
+      setMsg({ t: d.titlegen.available === false
+        ? '已保存，但轻量模型通道当前不可用（档位别名未映射或端点/密钥缺）'
+        : '轻量模型设置已保存（即时生效）', err: d.titlegen.available === false });
       bumpSaved();
     } catch (e) { setMsg({ t: `保存失败：${String(e)}`, err: true }); }
+  }
+
+  /** 档位别名的中文档名（规划轮模型档选择用；顺序=关/opus/sonnet/haiku/fable） */
+  const TIER_CHOICES: [string, string][] = [['', '关'], ['strong', 'opus 档'], ['main', 'sonnet 档'],
+                                          ['fast', 'haiku 档'], ['flagship', 'fable 档']];
+  const isAlias = (m: string) => !!plan && plan.aliases.includes(m.trim().toLowerCase());
+
+  async function followTier(alias: string) {
+    // 一键「跟 Claude Code 的 haiku 档」：只改 model（API Base / Key 原样保留，VLM 继承不受影响）
+    if (!tg) return;
+    setTg({ ...tg, model: alias });
+    try {
+      const d = await api<{ titlegen: TitleGenCfg }>('/api/settings/titlegen', {
+        method: 'PUT', body: JSON.stringify({ model: alias }) });
+      setTg(d.titlegen); bumpSaved();
+      setMsg(d.titlegen.available
+        ? { t: `已跟随 Claude Code 的 ${alias} 档 → ${d.titlegen.resolved?.model ?? ''}（即时生效）` }
+        : { t: `已设为 ${alias} 档，但该档未映射——轻量功能暂停；改回具体模型名即恢复`, err: true });
+    } catch (e) { setMsg({ t: `切换失败：${String(e)}`, err: true }); }
+  }
+
+  async function savePlanTier(tier: string) {
+    try {
+      const d = await api<{ plan: PlanCfg }>('/api/settings/plan', {
+        method: 'PUT', body: JSON.stringify({ model_tier: tier }) });
+      setPlan(d.plan); bumpSaved();
+      setEngMsg({ t: d.plan.model_tier_resolved
+        ? `规划轮用 ${d.plan.model_tier_resolved}（下一 turn 生效）`
+        : `规划轮模型档：${d.plan.model_tier || '关'}${d.plan.model_tier ? '（未映射，规划轮跟普通轮）' : ''}` });
+    } catch (e) { setEngMsg({ t: `保存失败：${String(e)}`, err: true }); }
   }
 
   async function testConn() {
@@ -161,7 +212,7 @@ export default function SettingsTab() {
 
   async function saveTitlegenQuiet() {
     if (!tg) return;
-    const body: Record<string, unknown> = { enabled: tg.enabled, api_base: tg.api_base, model: tg.model };
+    const body: Record<string, unknown> = { enabled: tg.enabled, api_base: tg.api_base, model: tg.model, protocol: tg.protocol ?? '' };
     if (keyInput.trim()) body.api_key = keyInput.trim();
     const d = await api<{ titlegen: TitleGenCfg }>('/api/settings/titlegen', {
       method: 'PUT', body: JSON.stringify(body) });
@@ -384,12 +435,15 @@ export default function SettingsTab() {
       <AppearanceCard />
       <G id="g-basic" title="基础 / 会话与外观" />
       <div className="setting-card">
-        <h4>自动标题 <span className="muted">（首条消息 → 外部小模型生成任务名）</span></h4>
+        <h4>轻量模型 <span className="muted">（自动标题 / 自动续跑判定 / 子任务打标 / 技能简介 / 经验固化 / 产物摘要）</span></h4>
         <div className="setting-row">
           <span className="setting-k">状态</span>
           <button className={`chip ${tg.enabled ? 'on' : ''}`}
             onClick={() => setTg({ ...tg, enabled: !tg.enabled })}>{tg.enabled ? '启用' : '停用'}</button>
-          <span className="muted">{tg.api_key_set ? '已配置 API Key' : '未配置 API Key（不会生成）'}</span>
+          <span className="muted">{!tg.enabled ? '已停用'
+            : tg.available === false
+              ? (isAlias(tg.model) ? '档位未映射 → 轻量功能不可用' : '未配置 API Key（轻量功能不工作）')
+            : isAlias(tg.model) ? `跟 Claude Code 的「${tg.model}」档` : '已配置 API Key'}</span>
         </div>
         <div className="setting-row">
           <span className="setting-k">API Base</span>
@@ -399,7 +453,20 @@ export default function SettingsTab() {
         <div className="setting-row">
           <span className="setting-k">模型</span>
           <input value={tg.model} onChange={e => setTg({ ...tg, model: e.target.value })}
-            placeholder="doubao-seed-2-0-mini-260428"  autoComplete="off"/>
+            placeholder="doubao-seed-2-0-mini-260428 或档位别名 haiku"  autoComplete="off"/>
+          <button className="mini-btn" onClick={() => void followTier('haiku')}>跟 Claude Code 的 haiku 档</button>
+        </div>
+        {tiers && <div className="setting-note muted">Claude Code 档位（与 ~/.claude/settings.json 同源）：
+          {tiers.tiers.map(r => `${r.alias} → ${r.model ?? '未映射'}`).join(' ｜ ')}</div>}
+        <div className="setting-row">
+          <span className="setting-k">解析结果</span>
+          <span className="muted">{tg.resolved ? `${tg.resolved.model}（${tg.resolved.protocol}，${tg.resolved.source}）`
+            : isAlias(tg.model) ? '未映射 → 轻量功能不可用' : '用下面的 API Base / Key'}</span>
+          <span className="setting-k" style={{ paddingLeft: 12 }}>协议</span>
+          {[['', '自动'], ['openai', 'openai'], ['anthropic', 'anthropic']].map(([v, label]) => (
+            <button key={v || 'auto'} className={`chip ${(tg.protocol ?? '') === v ? 'on' : ''}`}
+              onClick={() => setTg({ ...tg, protocol: v })}>{label}</button>
+          ))}
         </div>
         <div className="setting-row">
           <span className="setting-k">API Key</span>
@@ -463,10 +530,20 @@ export default function SettingsTab() {
         <div className="setting-row">
           <span className="setting-k">默认模型</span>
           <input value={cl.model} onChange={e => setCl({ ...cl, model: e.target.value })}
-            placeholder="空 = 继承 CLI/订阅默认" style={{ maxWidth: 240 }}  autoComplete="off"/>
+            placeholder="空 = 继承 CLI/订阅默认；可填档位别名 sonnet/opus/haiku" style={{ maxWidth: 300 }}  autoComplete="off"/>
           <span className="setting-k" style={{ paddingLeft: 12 }}>claude 路径</span>
           <input value={cl.claude_bin} onChange={e => setCl({ ...cl, claude_bin: e.target.value })}
             placeholder="空 = 自动探测" style={{ maxWidth: 240 }}  autoComplete="off"/>
+        </div>
+        <div className="setting-row">
+          <span className="setting-k">规划轮模型档</span>
+          {TIER_CHOICES.map(([v, label]) => (
+            <button key={v || 'off'} className={`chip ${(plan?.model_tier ?? 'strong') === v ? 'on' : ''}`}
+              onClick={() => void savePlanTier(v || 'off')}>{label}</button>
+          ))}
+          <span className="muted">{!plan?.model_tier ? '关：规划轮跟普通轮'
+            : plan.model_tier_resolved ? `→ ${plan.model_tier_resolved}（Claude Code 语义：Opus 规划、Sonnet 执行）`
+            : '该档未映射：规划轮跟普通轮'}；会话显式选了模型时以会话为准</span>
         </div>
         <div className="setting-row">
           <span className="setting-k">loadn 内压</span>

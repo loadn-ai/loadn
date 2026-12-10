@@ -33,6 +33,18 @@ def _conf_path() -> Path:
     return PATHS["root"] / "config.yaml"
 
 
+def _titlegen_describe() -> dict:
+    """轻量通道的协议/解析结果/可用性（无密钥）；解析异常不拖垮设置页。"""
+    try:
+        from .integrations import titlegen
+        d = titlegen.describe()
+        return {"protocol": d["protocol"], "available": d["available"],
+                "resolved": d["resolved"]}
+    except Exception as e:  # noqa: BLE001
+        return {"protocol": "", "available": False, "resolved": None,
+                "error": str(e)[:120]}
+
+
 def get_settings() -> dict:
     tg = CONFIG.titlegen
     r = CONFIG.resources
@@ -65,6 +77,9 @@ def get_settings() -> dict:
             "model": tg.model,
             "api_key_set": bool(tg.api_key),
             "api_key_hint": f"…{tg.api_key[-5:]}" if tg.api_key else "",
+            # 档位批（2026-12）：model 可填 Claude Code 档位别名——协议/解析结果/
+            # 是否可用由通道单点给（describe() 不含密钥）
+            **_titlegen_describe(),
         },
         "run": {
             "max_concurrent_turns": CONFIG.run.max_concurrent_turns,
@@ -88,6 +103,8 @@ def get_settings() -> dict:
                     # 内置表参考（只读透出）：覆盖缺席态的展示 + 「从内置复制」起点
                     "builtin": {"api": dict(API_PRICING),
                                 "plan_credits": dict(PLAN_CREDITS)}},
+        # 规划段：默认档 + 规划轮模型档（档位解析结果无密钥，设置页展示用）
+        "plan": {**plan_view()},
         "convergence": convergence_snapshot(),
         # 收敛三键 registry 缺省（profile.PROFILE_DEFAULTS 单一真源）：
         # 「恢复默认」确认文案与占位符用
@@ -197,10 +214,17 @@ def put_titlegen(body: dict) -> dict:
             raise ValueError("api_base 必须是 http(s) URL")
         updates["api_base"] = base or None
     if "model" in body:
+        # 具体模型名或 Claude Code 档位别名（haiku/sonnet/opus/fable/fast…）均可；
+        # 别名是否已映射由通道解析时判（未映射=不可用，设置页如实显示）
         model = str(body["model"] or "").strip()
-        if not model:
-            raise ValueError("model 不能为空")
+        if not model or len(model) > 100:
+            raise ValueError("model 不能为空（≤100 字符；可填档位别名如 haiku）")
         updates["model"] = model
+    if "protocol" in body:
+        proto = str(body["protocol"] or "").strip().lower()
+        if proto not in ("", "openai", "anthropic"):
+            raise ValueError("protocol 需为 openai|anthropic（留空=自动）")
+        updates["protocol"] = proto               # 空串=自动（显式写回，可清掉旧值）
     api_key = str(body.get("api_key") or "").strip()
     if api_key:                                  # 留空 = 保持不变
         updates["api_key"] = api_key
@@ -236,6 +260,41 @@ def put_run(body: dict) -> dict:
     _write_section("run", updates)
     for k, v in updates.items():
         setattr(CONFIG.run, k, v)
+    return get_settings()
+
+
+def plan_view() -> dict:
+    """规划段视图：默认档 + 规划轮模型档及其解析结果（无密钥）。"""
+    from loadn import model_tiers
+    tier = (getattr(CONFIG.plan, "model_tier", "") or "").strip()
+    r = model_tiers.resolve(tier) if tier and tier.lower() != "off" else None
+    return {"default_mode": CONFIG.plan.default_mode, "model_tier": tier,
+            "model_tier_resolved": (r.model if r else None),
+            "model_tier_source": (r.source if r else ""),
+            "aliases": sorted(model_tiers.ALIASES)}
+
+
+def put_plan(body: dict) -> dict:
+    updates = {}
+    if "default_mode" in body:
+        mode = int(body["default_mode"])
+        if mode not in (0, 1, 2):
+            raise ValueError("default_mode 需为 0（关）|1（一律先规划）|2（自动）")
+        updates["default_mode"] = mode
+    if "model_tier" in body:
+        # 规划轮模型档：off/空=不用；否则档位别名（strong/opus/main/sonnet/fast/haiku/
+        # flagship/fable）或具体模型名；未映射别名照存（设置页如实显示未映射）
+        tier = str(body["model_tier"] or "").strip().lower()
+        if tier == "off":
+            tier = ""
+        if len(tier) > 100 or any(ch.isspace() for ch in tier):
+            raise ValueError("model_tier 需为档位别名或模型名（不含空白，≤100 字符）")
+        updates["model_tier"] = tier
+    if not updates:
+        raise ValueError("没有可更新的字段")
+    _write_section("plan", updates)
+    for k, v in updates.items():
+        setattr(CONFIG.plan, k, v)
     return get_settings()
 
 
