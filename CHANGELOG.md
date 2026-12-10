@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.7.90] - 2026-12-11
+
 - **新增：模型档位与 Claude Code 同口径（2026-12-11）**。Claude Code 用四个档位别名描述模型
   （`ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU,FABLE}_MODEL`，旧名 `ANTHROPIC_SMALL_FAST_MODEL` 同 haiku 档；
   另有 `ANTHROPIC_MODEL` 一刀切兜底、`CLAUDE_CODE_SUBAGENT_MODEL` 子代理——本机这版 CLI 二进制核对）。
