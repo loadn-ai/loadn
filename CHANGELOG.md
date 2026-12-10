@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.7.91] - 2026-12-11
+
 - **修复：loadn 引擎子代理未写 `model` 时接全局子代理档（2026-12-11）**。此前 `SubagentManager` 以
   `model and model_provider_factory` 为门——frontmatter 没写 `model` 的子代理/数字员工一律走主模型
   provider，`CLAUDE_CODE_SUBAGENT_MODEL` 对 loadn 引擎无效（`docs/CONFIG.md` 写的「frontmatter `model:`
