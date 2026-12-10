@@ -47,9 +47,20 @@ def test_compute_truncates_long_diff(tmp_path):
     f = tmp_path / "long.txt"
     before = "".join(f"old{i}\n" for i in range(3000)).encode()
     after = "".join(f"new{i}\n" for i in range(3000)).encode()
-    text, h = td.compute(f, before, after)
+    # 本用例验的是「行数截断」逻辑，不是墙钟：3000 行互不相关的内容对 difflib 是
+    # 病态输入，生产 100ms 预算在慢 runner（CI）上会被撞破而落到粗粒度分支——
+    # 2026-12-11 test(3.12) job 偶红即此（本机快、其余全量 job 绿）。显式给足预算；
+    # 「超预算」分支另由确定性用例覆盖。
+    text, h = td.compute(f, before, after, budget_s=30.0)
     assert "截断" in text
     assert text.count("\n") < 300               # 远小于全量 diff 行数
+
+
+def test_compute_over_budget_is_coarse_deterministically(tmp_path):
+    """预算 0 → 必走粗粒度（不靠机器快慢）；hash 仍是内容哈希。"""
+    f = tmp_path / "a.txt"
+    text, h = td.compute(f, b"line1\nline2\n", b"line1\nLINE2\n", budget_s=0.0)
+    assert "超预算" in text and h
 
 
 def test_summary_line_counts():
