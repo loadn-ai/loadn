@@ -301,6 +301,114 @@ async def test_catalog_degrades_to_tiers_when_listing_fails(monkeypatch):
     assert info["host"] == "gw.example"
 
 
+# ---------------------------------------------------------------- 边界与常量（突变存活补刀）
+async def test_pagination_caps_and_page_size(monkeypatch):
+    """分页参数与封顶：每页 limit=1000、after_id 续页；网关永远说「还有」时最多 _MAX_PAGES 页。"""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": [{"id": f"m-{len(calls)}"}],
+                                           "has_more": True, "last_id": f"m-{len(calls)}"})
+
+    _gw(monkeypatch, handler)
+    d = await mp.list_endpoint_models("claude")
+    assert d["ok"] is True and len(calls) == mp._MAX_PAGES == 5
+    assert calls[0].url.params["limit"] == "1000" and "after_id" not in calls[0].url.params
+    assert calls[1].url.params["after_id"] == "m-1" and calls[1].url.params["limit"] == "1000"
+
+
+async def test_items_capped_at_max(monkeypatch):
+    """异常网关一页回 501 条 → 只收 _MAX_ITEMS 条（防把菜单撑爆）。"""
+    _gw(monkeypatch, lambda req: httpx.Response(200, json={
+        "data": [{"id": f"m-{i:04d}"} for i in range(501)]}))
+    d = await mp.list_endpoint_models("claude")
+    assert len(d["models"]) == mp._MAX_ITEMS == 500
+    assert d["models"][-1]["id"] == "m-0499"
+
+
+async def test_reason_phrases_for_common_statuses(monkeypatch):
+    _gw(monkeypatch, lambda req: httpx.Response(403))
+    assert (await mp.list_endpoint_models("claude"))["reason"] == "无权限（HTTP 403）"
+    mp.reset_cache()
+    monkeypatch.setattr(mp, "_transport", httpx.MockTransport(
+        lambda req: httpx.Response(429)))
+    assert (await mp.list_endpoint_models("claude"))["reason"] == "限流（HTTP 429）"
+    mp.reset_cache()
+    monkeypatch.setattr(mp, "_transport", httpx.MockTransport(
+        lambda req: httpx.Response(503)))
+    assert (await mp.list_endpoint_models("claude"))["reason"] == "HTTP 503"
+
+
+async def test_settings_proxy_is_passed_to_client(monkeypatch, tmp_path):
+    """settings env 里的 HTTPS_PROXY 要带给 httpx（出海方案下引擎走它，清单请求也得走
+    同一个代理才到得了网关）；没配则不传 proxy。"""
+    d = tmp_path / "home" / ".claude"
+    d.mkdir()
+    (d / "settings.json").write_text(json.dumps({"env": {}}, ensure_ascii=False), encoding="utf-8")
+    mt.reset_cache()
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example/api/anthropic")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", _KEY)
+    monkeypatch.setattr(mp, "_transport", None)          # 走真实客户端构造路径
+    seen: dict = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"data": [{"id": "m-1"}]}
+
+    class _Client:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            seen["url"] = url
+            return _Resp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    assert (await mp.list_endpoint_models("claude"))["ok"] is True
+    assert "proxy" not in seen and seen["timeout"] == mp._TIMEOUT_S
+    assert seen["url"] == "https://gw.example/api/anthropic/v1/models"
+
+    (d / "settings.json").write_text(
+        json.dumps({"env": {"https_proxy": "http://127.0.0.1:7897"}}), encoding="utf-8")
+    mt.reset_cache()
+    mp.reset_cache()                                      # 成功结果有 10 分钟缓存
+    seen.clear()
+    assert (await mp.list_endpoint_models("claude"))["ok"] is True
+    assert seen["proxy"] == "http://127.0.0.1:7897"
+
+
+async def test_anthropic_base_already_ends_with_v1(monkeypatch):
+    """base 自带 /v1（部分代理的写法）：拼成 /v1/models，不叠成 /v1/v1/models。"""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"data": [{"id": "m-1"}]})
+
+    _gw(monkeypatch, handler, base="https://gw.example/v1")
+    d = await mp.list_endpoint_models("claude")
+    assert d["ok"] is True
+    assert seen == ["https://gw.example/v1/models?limit=1000"]
+
+
+async def test_natural_order_multidigit_versions(monkeypatch):
+    """自然序：glm-5.10 排在 glm-5.9 前（字符串序会排反）。"""
+    _gw(monkeypatch, lambda req: httpx.Response(200, json={"data": [
+        {"id": "abc-2"}, {"id": "glm-5.9"}, {"id": "abc-11"}, {"id": "glm-5.10"}]}))
+    items, _ = await mp.catalog("claude")
+    assert [i["value"] for i in items] == ["glm-5.10", "glm-5.9", "abc-11", "abc-2"]
+
+
 # ---------------------------------------------------------------- 生效值
 def _sess(**kw) -> dict:
     return {"engine": None, "engine_override": None, "params_json": None, **kw}
