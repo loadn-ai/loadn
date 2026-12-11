@@ -37,11 +37,43 @@ export interface SessionInfo {
 /** 会话级参数（属性面板「模型参数」）：值类型收敛为 string|number|null */
 export type ParamsMap = Record<string, string | number | null>;
 
+/** 聊天框模型胶囊：下一轮实际会下发的模型与来源（后端 model_picker.current） */
+export interface ModelNow {
+  engine: string;
+  /** 会话覆盖的原始值（别名或具体名）；null=跟随默认 */
+  explicit: string | null;
+  /** 下一轮实际下发的具体模型（null=引擎内置默认，平台不替它猜） */
+  model: string | null;
+  source: string | null;
+  /** 清掉覆盖后会回到的模型；model 为空时 note 说明为何说不清（引擎内置默认） */
+  default: { model: string | null; source: string | null; note?: string };
+  plan_model?: string | null;
+  subagent_model?: string | null;
+}
+export interface ModelOption {
+  /** 写进 params.model 的值 */
+  value: string;
+  label: string;
+  desc?: string;
+  kind: 'tier' | 'endpoint';
+  /** 该行对应的具体模型（档位行的 value 即具体模型；用于选中态比对） */
+  model?: string;
+}
+export interface ModelMenuInfo {
+  sid: string;
+  engine: string;
+  current: ModelNow;
+  items: ModelOption[];
+  endpoint: { ok: boolean; host: string; provider: string; reason: string;
+              count?: number; cached?: boolean };
+}
+
 /** detail 响应里属性面板要的附加字段（openSession/patch 后灌入） */
 export interface SessionExtras {
   params: ParamsMap;
   params_effective: ParamsMap;
   params_profile: ParamsMap;
+  model_now?: ModelNow | null;
   skills_available: string[];
 }
 
@@ -241,6 +273,11 @@ interface Store {
    *  opts.answers=对 plan.questions 的逐条答复（下标对齐，空串=按计划执行） */
   decidePlan: (action: 'approve' | 'abort',
                opts?: { steps?: string[]; answers?: string[] }) => Promise<void>;
+  /** 聊天框模型胶囊：当前会话可选模型清单（切会话置空；展开时拉） */
+  modelMenu: ModelMenuInfo | null;
+  loadModelMenu: (force?: boolean) => Promise<ModelMenuInfo | null>;
+  /** 选模型=会话级覆盖 params.model（null=跟随默认）；整体替换语义——其余覆盖键原样带回 */
+  setSessionModel: (model: string | null) => Promise<void>;
   timeline: TimelineMarker[];
   es: EventSource | null;
   connected: boolean;
@@ -354,6 +391,7 @@ export const useStore = create<Store>((set, get) => ({
   approvals: [], plan: null, timeline: [], es: null, connected: false,
   theme: initialTheme(),
   sessionExtras: null,
+  modelMenu: null,
   rightTab: 'artifacts',
   // 桌面默认开右面板；窄屏它是遮盖式抽屉，默认收起（原 SessionView 本地态）
   panelOpen: typeof window !== 'undefined' && window.innerWidth > 900,
@@ -477,7 +515,7 @@ export const useStore = create<Store>((set, get) => ({
     set({ currentSid: sid, messages: [], foldedCount: 0,
           earlierCount: 0, loadingEarlier: false,
           turns: [], artifacts: [], live: null, approvals: [],
-          sessionExtras: null, timeline: [], agents: [], subtasks: [],
+          sessionExtras: null, modelMenu: null, timeline: [], agents: [], subtasks: [],
           mainTab: 'chat', agentFilter: null, artifactScope: null, plan: null });
     localStorage.setItem('loadn_sid', sid);   // 刷新/重开恢复
     localStorage.removeItem('wd_sid');        // 旧键清理（迁移遗留）
@@ -588,7 +626,7 @@ export const useStore = create<Store>((set, get) => ({
     const { es } = get();
     if (es) { es.close(); }
     localStorage.removeItem('loadn_sid'); localStorage.removeItem('wd_sid');
-    set({ es: null, connected: false, currentSid: null, sessionExtras: null,
+    set({ es: null, connected: false, currentSid: null, sessionExtras: null, modelMenu: null,
           timeline: [], agents: [], subtasks: [], live: null, mainTab: 'chat',
           agentFilter: null, artifactScope: null, plan: null, approvals: [] });
   },
@@ -683,6 +721,30 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   async patchParams(sid, params) { await get().patchSession(sid, { params }); },
+
+  async loadModelMenu(force = false) {
+    const sid = get().currentSid;
+    if (!sid) return null;
+    const cur = get().modelMenu;
+    if (!force && cur && cur.sid === sid) return cur;
+    const d = await api<Omit<ModelMenuInfo, 'sid'>>(
+      `/api/sessions/${encodeURIComponent(sid)}/models`);
+    if (get().currentSid !== sid) return null;       // 竞态：用户已切走
+    const m: ModelMenuInfo = { sid, ...d };
+    set({ modelMenu: m });
+    return m;
+  },
+
+  async setSessionModel(model) {
+    const sid = get().currentSid;
+    if (!sid) return;
+    // 服务端真相的覆盖集作底（整体替换语义）：其余覆盖键原样带回
+    const ex = get().sessionExtras;
+    if (!ex) throw new Error('会话详情未就绪，稍后再试');
+    const params: ParamsMap = { ...ex.params };
+    if (model) params.model = model; else delete params.model;
+    await get().patchParams(sid, params);
+  },
 
   async patchSkills(sid, skills) { await get().patchSession(sid, { skills }); },
 
@@ -1215,6 +1277,7 @@ function fillExtras(set: SetFn, sid: string, d: DetailLike) {
       params: d.params ?? {},
       params_effective: d.params_effective ?? {},
       params_profile: d.params_profile ?? {},
+      model_now: d.model_now ?? null,
       skills_available: d.skills_available ?? [],
     },
     sessions: s.sessions.map(x => x.id === sid

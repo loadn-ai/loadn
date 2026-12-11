@@ -13,7 +13,8 @@ import { toast } from '../stores/toasts';
 /** 模型参数六键（与后端 params.ALLOWED 对齐；kind 只影响输入控件） */
 const PARAM_ROWS: { key: keyof ParamsMap | string; label: string;
                     kind: 'text' | 'select' | 'num'; hint?: string }[] = [
-  { key: 'model', label: '模型', kind: 'text' },
+  { key: 'model', label: '模型', kind: 'text',
+    hint: '聊天框底栏可直接选当前内核支持的模型；这里可填任意模型名或档位别名' },
   { key: 'effort', label: '推理力度', kind: 'select' },
   { key: 'max_turns', label: '轮次上限', kind: 'num', hint: '0=不限制' },
   { key: 'timeout_s', label: '超时（秒）', kind: 'num' },

@@ -26,6 +26,7 @@
 | 已根治 | 前端「重复回显」 | 用户气泡持久双条：`applyServerWindow` 的 head 过滤 `id < 快照首条` 把负 id 乐观消息当「更早历史」拼回（v0.7.50 历史分页引入），快照含服务端副本后登记被清、head 那份永留；叠加插话转发回队列时插话卡未摘（同文两现） | 2026-12-04 用户报障；真实浏览器 + v0.7.85 复现 1→2 条 | head 只收 `id > 0`；转发前剔除未消费插话块 + `steer_retracted`。教训：10-26 的 store 竞态 harness 在 同一 commit 后半段加 head 拼接后未复跑——**改 messages 合并路径必须复跑 harness**（工作区 work/race-test/harness2.ts，rolldown 打包） |
 | 已处置 | Pillow / soupsieve（Python 3.10） | 上游修复版（Pillow 13.0.0、soupsieve ≥3.0.2）均要求 Python ≥ 3.11；3.10 用户只能装到 Pillow 12.3.0（42 个已知漏洞）/ soupsieve 2.10（3 个）——webui 的图片处理与搜索结果解析在 3.10 部署上带着已知漏洞运行 | 2026-12-01 audit 复现（pip-audit 2.10.1） | 3.10 下无可用修复版本；CI（3.12）解析到 13.0.0 / 4.1.3，审计 0 漏洞 | **已处置（v0.7.85）**：`requires-python` 提到 3.11、3.10 退役（CI 矩阵 3.11/3.12）；生产 venv 迁 3.12——`release build` 选 ≥3.11 基础解释器、wheelhouse 按 `lock-py312` 分键（docs/RELEASE.md） |
 | 待观察 | 回滚 schema 门禁 | `_schema_gate` 仅在 DB 与目标 RELEASE.json **都有** `schema_rev` 时比对，而 `release build` 写的 RELEASE.json 不含该字段——门禁对现行 release 等于不生效 | — | docs/RELEASE.md「回滚门禁」已如实标注现状 | 回滚跨大版本前人工确认目标版本能读当前 DB；修复=build 时写入 schema_rev（待排期） |
+| 待观察 | 测试基础设施（出口代理端口泄漏） | 测试服务 lifespan 把出口代理**实际端口回写进全局** `CONFIG.security.egress_proxy_port`（`api/app.py`），同进程之后所有用例都看得到——单跑某文件时是 0、全量时非 0，读它的逻辑「单跑绿、全量红」 | 2026-12-11 模型胶囊批（`tests/test_model_picker.py` 5 例全量红、单跑 11/11 绿） | 用例逐个显式 monkeypatch 声明「网关开/关」（test_model_picker 已这样做，泄漏态下的组合 40 passed） | 根治候选（待排期）：lifespan 回写只落在请求路径读的运行态变量，不动全局 CONFIG |
 
 ## 流程约定
 

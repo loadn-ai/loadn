@@ -191,6 +191,9 @@ def session_detail(sid: str, request: Request):
     sess["params"] = params_mod.load(sess.get("params_json"))
     sess["params_effective"] = params_mod.effective(prof, sess["params"])
     sess["params_profile"] = params_mod.defaults(prof)
+    # 聊天框模型胶囊：下一轮实际会下发的模型（与属性面板 params.model 同源）
+    from ... import model_picker
+    sess["model_now"] = model_picker.current(sess, prof)
     from ...scheduler import next_wake
     sess["next_wake"] = next_wake(sid)
     with db_mod.conn() as c:
@@ -240,6 +243,19 @@ def session_egress(sid: str, n: int = 50):
             "allow": CONFIG.security.egress_allow,
             "grants": egress_grants.list_active(sid=sid),
             "events": events}
+
+
+@router.get("/sessions/{sid}/models")
+async def session_models(sid: str):
+    """聊天框模型胶囊数据源：当前内核下可选模型（档位模型 + 网关模型清单，
+    清单失败降级为仅档位）+ 当前/默认生效模型。不含密钥；端点由本机配置
+    决定、不吃请求参数（无 SSRF 面）。"""
+    sess = _get_session_or_404(sid)
+    prof = profile_mod.get(sess["profile"])
+    from ... import model_picker
+    return await model_picker.menu(sess, prof)
+
+
 @router.get("/sessions/{sid}/live")
 def session_live(sid: str):
     """进行中 turn 的实时快照（刷新/重进会话后前端据此重建 live：停止按钮+过程流水）。"""

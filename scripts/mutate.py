@@ -408,7 +408,9 @@ TARGET_TESTS: dict[str, list[str]] = {
     "loadn_webui/params.py": [
         "tests/test_params.py",
         "tests/test_egress_ask.py",
+        "tests/test_model_picker.py",
     ],
+    "loadn_webui/model_picker.py": ["tests/test_model_picker.py"],
     "loadn_webui/settings_admin.py": [
         "tests/test_settings_admin.py",
         "tests/test_m7_units.py",

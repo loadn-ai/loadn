@@ -117,6 +117,7 @@ EXPECTED = [
     ("/api/sessions/{sid}/kill", "post"),
     ("/api/sessions/{sid}/live", "get"),
     ("/api/sessions/{sid}/memory", "get"),
+    ("/api/sessions/{sid}/models", "get"),
     ("/api/sessions/{sid}/messages", "post"),
     ("/api/sessions/{sid}/messages/archived", "get"),
     ("/api/sessions/{sid}/messages/page", "get"),

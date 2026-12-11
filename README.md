@@ -331,7 +331,10 @@ the same aliases (single source of truth `loadn/model_tiers.py`): the session "M
 `sonnet` / `opus` / `haiku`; the light-model channel (auto titles, auto-continue judge, subtask tagging, …)
 follows the haiku tier with one click in Settings ("Follow Claude Code's haiku tier" — your existing config is
 kept otherwise); plan rounds default to the opus tier (`plan.model_tier`; an explicit per-session model wins).
-`loadn-web models tiers` prints the resolved table.
+`loadn-web models tiers` prints the resolved table. The chat composer has a model picker next to the
+engine switch: it lists the resolved tier models plus the endpoint's own model list (`GET /v1/models`,
+falling back to tier models only when the endpoint does not offer one), and picking one is a per-session
+override that takes effect on the next turn — the same field as "Model" in the session properties panel.
 
 What a fresh machine still needs to know (all of it is printed by `init`):
 

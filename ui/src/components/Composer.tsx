@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, ComponentType, DragEvent, KeyboardEvent } from 'react';
 import { useStore } from '../stores/sessions';
 import type { Attachment } from '../stores/sessions';
+import type { ModelMenuInfo, ModelNow, ModelOption } from '../stores/sessions';
+import { toast } from '../stores/toasts';
 import { MAX_UPLOAD_BYTES, fmtBytes } from '../api/client';
 import { fetchMentionList, reportMention, type MentionEmp } from '../api/mention';
 import { getDraft, setDraft } from '../stores/drafts';
 import {
   Paperclip, Sparkles, Flask, Code, Chat, MessageSquare, Bot, ChevronDown, Check,
-  ArrowUp, StopSquare, FileDoc, Spinner, Terminal,
+  ArrowUp, StopSquare, FileDoc, Spinner, Terminal, Cpu, Zap,
 } from './icons';
 
 const PROFILE_CN: Record<string, string> = {
@@ -53,6 +55,10 @@ export default function Composer() {
   const openSession = useStore(s => s.openSession);
   const engines = useStore(s => s.engines);
   const defaultEngine = useStore(s => s.defaultEngine);
+  const modelMenu = useStore(s => s.modelMenu);
+  const loadModelMenu = useStore(s => s.loadModelMenu);
+  const setSessionModel = useStore(s => s.setSessionModel);
+  const modelNow = useStore(s => s.sessionExtras?.model_now ?? null);
   const busy = useStore(s => !!s.live);
   const [text, setText] = useState(() => (currentSid ? getDraft(currentSid) : ''));
   // 切会话换出各自的草稿（切文件 tab 是卸载重挂载，走上面 useState 初值，同源）
@@ -162,6 +168,18 @@ export default function Composer() {
       body: JSON.stringify({ engine: v || null }),
     });
     await openSession(currentSid);
+  }
+
+  // 模型切换：会话级覆盖 params.model（null=跟随默认），下一轮生效。失败要说话——
+  // 静默失败会让用户以为切了其实还在用旧模型
+  async function pickModel(v: string | null) {
+    if (!currentSid) return;
+    try {
+      await setSessionModel(v);
+      toast(v ? `模型已切换：${v} · 下一轮生效` : '已恢复默认模型 · 下一轮生效');
+    } catch (e) {
+      toast(`模型切换失败：${e instanceof Error ? e.message : e}`, false);
+    }
   }
 
   const modeItems = [
@@ -326,6 +344,12 @@ export default function Composer() {
           <ModeMenu mode={mode} items={modeItems} onPick={v => void pickMode(v)} />
           <EngineMenu sel={engineSel} engines={engines} defaultEngine={defaultEngine}
                      onPick={v => void pickEngine(v)} />
+          {sess && (
+            <ModelMenu now={modelNow}
+                      menu={modelMenu && modelMenu.sid === currentSid ? modelMenu : null}
+                      onOpen={() => loadModelMenu()}
+                      onPick={v => void pickModel(v)} />
+          )}
           {busy && !uploading && (
             <SendModeMenu value={queueMode} onPick={pickSendMode} />
           )}
@@ -375,7 +399,7 @@ function ModeMenu({ mode, items, onPick }: {
   const Icon = PROFILE_ICON[mode] ?? Bot;
   return (
     <div className="mode-menu" ref={root}>
-      <button className={`mode-trigger ${open ? 'open' : ''}`}
+      <button className={`mode-trigger hide-label-sm ${open ? 'open' : ''}`}
               aria-haspopup="menu" aria-expanded={open}
               title="模式（下一轮生效；自动 = 按消息内容选角色）"
               onClick={() => setOpen(o => !o)}>
@@ -442,7 +466,7 @@ function EngineMenu({ sel, engines, defaultEngine, onPick }: {
   ];
   return (
     <div className="mode-menu" ref={root}>
-      <button className={`mode-trigger ${open ? 'open' : ''}`}
+      <button className={`mode-trigger hide-label-sm ${open ? 'open' : ''}`}
               aria-haspopup="menu" aria-expanded={open}
               title="执行内核（会话级切换，下一轮生效；各内核会话独立，切回自动续接）"
               onClick={() => setOpen(o => !o)}>
@@ -466,6 +490,135 @@ function EngineMenu({ sel, engines, defaultEngine, onPick }: {
               <Check size={14} className="mode-ck" />
             </button>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+const MODEL_SOURCE_CN: Record<string, string> = {
+  session: '本会话指定', profile: 'profile 默认', engine: '引擎默认',
+  claude: 'Claude Code 默认', loadn: 'loadn 默认',
+};
+const srcCn = (s: string | null | undefined) => (s && MODEL_SOURCE_CN[s]) || '引擎默认';
+
+/** 模型选择：与 ModeMenu 同交互（幽灵胶囊 + 向上弹出）。候选 = 档位模型 + 网关
+ *  模型清单（GET /sessions/{sid}/models；清单拿不到自动降级为仅档位模型）；选中值
+ *  写会话级覆盖 params.model（null=跟随默认），下一轮生效。清单展开才拉（服务端
+ *  缓存 10 分钟）。选中态以 model_now 为准（属性面板改了这里同步）。 */
+function ModelMenu({ now, menu, onOpen, onPick }: {
+  now: ModelNow | null;
+  menu: ModelMenuInfo | null;
+  onOpen: () => Promise<unknown>;
+  onPick: (v: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  // 清单十几行时把选中行滚进可视区
+  useEffect(() => {
+    if (open) root.current?.querySelector('.mode-item.sel')?.scrollIntoView({ block: 'nearest' });
+  }, [open, menu]);
+
+  // 清单展开才拉；拿不到（网络/鉴权）留在提示里，下次展开再试
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && !menu) {
+      setLoading(true); setErr('');
+      try { await onOpen(); }
+      catch (e) { setErr(`模型清单拉取失败：${e instanceof Error ? e.message : e}`); }
+      finally { setLoading(false); }
+    }
+  }
+
+  const explicit = now?.explicit ?? null;
+  const curModel = now?.model ?? null;
+  const items: ModelOption[] = menu?.items ?? [];
+  // 属性面板填的模型名可能不在清单里——钉一行让选中态有处安放
+  const inList = explicit != null
+    && items.some(r => r.value === explicit || (r.model ?? r.value) === curModel);
+  const custom = explicit != null && !inList
+    ? { value: explicit, label: explicit,
+        desc: curModel && curModel !== explicit ? `当前自定义 → ${curModel}` : '当前自定义（属性面板填写）' }
+    : null;
+  const def = now?.default;
+  // 默认模型说不清时（如 Claude Code 顶层 model 是未映射档位）显示原因，不编一个名字
+  const defText = def?.model
+    ? `${def.model} · ${srcCn(def.source)}`
+    : (def?.note || '由引擎自行选择');
+  const ep = menu?.endpoint;
+  const footWarn = !loading && (err || (ep && !ep.ok
+    ? `网关未提供模型清单（${ep.reason}）——只列出档位模型；其他模型名可在属性面板「模型参数」里填`
+    : ''));
+  const title = explicit
+    ? `模型：${curModel || explicit}（本会话指定 · 下一轮生效，规划轮同样用它）`
+    : curModel
+      ? `模型：${curModel}（跟随默认 · ${srcCn(now?.source)}）；点击切换，下一轮生效`
+      : `跟随引擎默认（${defText}）；点击选择模型，下一轮生效`;
+
+  const row = (r: { value: string; label: string; desc?: string }, sel: boolean, tip: string,
+               Icon: ComponentType<{ size?: number }>, pick: string | null = r.value) => (
+    <button key={r.label} role="menuitem" className={`mode-item ${sel ? 'sel' : ''}`}
+            title={tip} onClick={() => { setOpen(false); onPick(pick); }}>
+      <span className="mode-item-ico"><Icon size={15} /></span>
+      <span className="mode-item-text">
+        <span className="mode-item-label">{r.label}</span>
+        {r.desc && <span className="mode-item-desc">{r.desc}</span>}
+      </span>
+      <Check size={14} className="mode-ck" />
+    </button>
+  );
+
+  return (
+    <div className="mode-menu model-menu" ref={root}>
+      <button className={`mode-trigger model-trigger ${open ? 'open' : ''}`}
+              aria-haspopup="menu" aria-expanded={open}
+              title={title}
+              onClick={() => void toggle()}>
+        <Cpu size={15} />
+        <span className="mode-trigger-label">{curModel || explicit || '默认模型'}</span>
+        <ChevronDown size={12} className="mode-caret" />
+      </button>
+      {open && (
+        <div className="mode-pop model-pop" role="menu">
+          <div className="model-list">
+            {row({ value: '', label: '跟随默认', desc: defText },
+                 explicit == null, '清掉本会话的模型指定，回到 profile / 引擎默认', Bot, null)}
+            {custom && row(custom, true, '属性面板里填的模型名，不在下方清单里', Cpu)}
+            {items.map(r => row(
+              r,
+              explicit != null && (r.value === explicit || (r.model ?? r.value) === curModel),
+              r.kind === 'tier'
+                ? '当前档位指向的模型（写入的是具体模型名，之后改档位不影响本会话）'
+                : '网关模型清单里的模型',
+              r.kind === 'tier' ? Zap : Cpu))}
+            {loading && <div className="mode-foot">正在向网关拉模型清单…</div>}
+            {footWarn && <div className="mode-foot warn">{footWarn}</div>}
+          </div>
+          {menu && (
+            <div className="mode-foot">
+              规划轮 {now?.plan_model || curModel || '—'} · 子代理 {now?.subagent_model || '跟随主模型'}
+              {ep?.ok && ep.host ? ` · 清单来自 ${ep.host}` : ''}
+            </div>
+          )}
         </div>
       )}
     </div>

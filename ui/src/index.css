@@ -551,6 +551,19 @@ button:focus-visible, .tab:focus-visible, .chip:focus-visible {
 .mode-ck { flex: none; color: var(--accent); opacity: 0; }
 .mode-item.sel .mode-ck { opacity: 1; }
 
+/* 模型胶囊（聊天框选模型）：清单十几行——列表区滚动、脚注常驻；模型名等宽更好读。
+   外层 .model-menu 与触发器都给 min-width:0，让它在窄底栏里可缩（标签省略号
+   截断，而不是把发送钮挤出输入框） */
+.model-menu { min-width: 0; }
+.model-trigger { max-width: 230px; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); }
+.model-pop { min-width: 280px; max-width: min(380px, calc(100vw - 48px)); }
+.model-list { max-height: min(340px, 46vh); overflow-y: auto; }
+.model-list .mode-item-label { font-family: var(--mono); font-size: var(--fs-md); }
+.mode-foot { padding: 6px 10px 5px; font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.45;
+  border-top: 1px solid var(--border); margin-top: 4px; }
+.model-list .mode-foot { border-top: 0; margin-top: 0; }   /* 清单内的加载/降级提示不是分隔脚注 */
+.mode-foot.warn { color: var(--yellow); }
+
 .cbar-hint { flex: 1; text-align: right; font-size: var(--fs-md); color: var(--yellow); padding-right: 6px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send { display: inline-flex; align-items: center; justify-content: center;
@@ -1258,6 +1271,17 @@ button.attach-chip:hover { border-color: color-mix(in srgb, var(--accent) 40%, v
   .composer-wrap { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
   .cbar { gap: 2px; }
   .mode-trigger { max-width: 118px; }
+  /* 模型胶囊：清单锚到输入框全宽展开（锚在胶囊上会伸出右缘） */
+  .model-menu { position: static; }
+  .model-pop { left: 6px; right: 6px; min-width: 0; max-width: none; }
+  .model-list { max-height: min(300px, 40vh); }
+  /* 底栏多了模型胶囊：模式/内核两枚窄屏只留图标（title 仍带全名），宽度让给模型名与发送方式 */
+  .mode-trigger.hide-label-sm { padding: 7px; gap: 0; }
+  .mode-trigger.hide-label-sm .mode-trigger-label,
+  .mode-trigger.hide-label-sm .mode-caret { display: none; }
+  /* 模型胶囊窄屏去图标、放宽到 150px——模型名是这一排最该被看见的字 */
+  .model-trigger { max-width: 150px; gap: 5px; padding: 6px 8px; }
+  .model-trigger > svg:first-child { display: none; }
 
   .main-tabs { padding: 8px 12px 0; }
   .mtab-name { max-width: 120px; }
