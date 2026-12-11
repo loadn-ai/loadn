@@ -25,7 +25,12 @@ function normQ(x: PlanQuestion | string): PlanQuestion {
 
 export default function PlanCard() {
   const plan = useStore(s => s.plan);
-  const busy = useStore(s => !!s.live);
+  const live = useStore(s => !!s.live);          // 会话里有 turn 在跑（仅用于提示，不再禁用按钮）
+  // 裁决在途态：按钮只防重复点击，不因「会话里有 turn 在跑」而禁用——此前
+  // disabled={busy} 让晚到插话转发的修订轮跑多久，批准/放弃就灰多久（2026-12-11
+  // 用户现场：插话被转发成 20 分钟修订轮，按钮全程不可点，只好复制卡片文字发消息）。
+  // 批准/放弃本身是投排队消息，当前轮结束后自然生效；后端裁决时作废排队中的规划轮。
+  const [deciding, setDeciding] = useState(false);
   // 卡上编辑态：steps {text, on}；问题项=选项胶囊选中下标 sel（null=未选）+
   // 自定义/无选项题的文本 answers；plan 变更（新修订轮）重置
   const [steps, setSteps] = useState<{ text: string; on: boolean }[]>([]);
@@ -63,7 +68,8 @@ export default function PlanCard() {
       ? qd.options[sel[i]] : '');
   const answeredN = effAnswers.filter(a => a).length;
 
-  const doApprove = () => {
+  const doApprove = async () => {
+    if (deciding) return;
     const opts: { steps?: string[]; answers?: string[] } = {};
     if (plan.steps.length) {
       if (chosen.length !== plan.steps.length || steps.some((s, i) => s.text !== plan.steps[i])) {
@@ -71,7 +77,22 @@ export default function PlanCard() {
       }
     }
     if (plan.questions.length && answeredN) opts.answers = effAnswers;
-    void useStore.getState().decidePlan('approve', opts);
+    setDeciding(true);
+    try {
+      await useStore.getState().decidePlan('approve', opts);
+    } finally {
+      setDeciding(false);
+    }
+  };
+
+  const doAbort = async () => {
+    if (deciding) return;
+    setDeciding(true);
+    try {
+      await useStore.getState().decidePlan('abort');
+    } finally {
+      setDeciding(false);
+    }
   };
 
   /** 打回：修订意见走普通消息通道——未裁决计划在场时平台自动再进规划轮
@@ -220,17 +241,21 @@ export default function PlanCard() {
             <pre>{plan.raw}</pre></details>
         )}
         <div className="plan-ops">
-          <button className="btn primary" disabled={busy || !chosen.length && !!steps.length}
-                  title={!chosen.length && !!steps.length ? '请至少勾选一个步骤（或改用发消息修订）' : undefined}
-                  onClick={doApprove}>
+          <button className="btn primary" disabled={deciding || !chosen.length && !!steps.length}
+                  title={!chosen.length && !!steps.length ? '请至少勾选一个步骤（或改用发消息修订）'
+                         : live ? 'agent 正在运行：批准会在当前轮结束后开始执行（排队）' : undefined}
+                  onClick={() => void doApprove()}>
             ✓ 批准并开始执行{chosen.length && chosen.length !== plan.steps.length ? `（${chosen.length} 步）` : ''}
           </button>
-          <button className="btn ghost" disabled={busy}
-                  onClick={() => void useStore.getState().decidePlan('abort')}>放弃</button>
-          <button className="btn ghost" disabled={busy || revising}
+          <button className="btn ghost" disabled={deciding}
+                  onClick={() => void doAbort()}>放弃</button>
+          <button className="btn ghost" disabled={deciding || revising}
                   title="不批准：写下哪里要改，agent 会带着这一版计划重新规划"
                   onClick={() => setReviseOpen(o => !o)}>打回修改</button>
-          <span className="plan-hint">要改计划？点「打回修改」写意见——agent 会带着上一版计划重新规划</span>
+          <span className="plan-hint">
+            {live ? 'agent 正在运行——批准/放弃立即生效于计划，执行排在其后；要改计划点「打回修改」'
+                  : '要改计划？点「打回修改」写意见——agent 会带着上一版计划重新规划'}
+          </span>
         </div>
         {revising && (
           <div className="plan-revising">已打回，正在按你的意见重新规划…（新计划会替换本卡）</div>
@@ -244,7 +269,7 @@ export default function PlanCard() {
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) doRevise();
                       }} />
             <div className="plan-revise-ops">
-              <button className="btn primary sm" disabled={busy || !revise.trim()}
+              <button className="btn primary sm" disabled={deciding || revising || !revise.trim()}
                       onClick={doRevise}>发送并重新规划</button>
               <span className="plan-hint">Ctrl/⌘+Enter 发送</span>
             </div>

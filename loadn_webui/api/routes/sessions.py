@@ -659,9 +659,24 @@ async def decide_plan(sid: str, body: dict):
                   if str(s).strip()][:20]
         if edited:
             plan["steps"] = edited
+    # 作废仍在排队的规划轮（2026-12-11 「按钮无法点击」批）：planq 指向的 tid 若还
+    # 在队列里，裁决后它开跑时 planq 已删 → 被当普通轮执行原始消息（用户贴的卡片
+    # 文字/修订意见会被当任务跑）。排队中的直接标 stopped（worker 的
+    # UPDATE … WHERE status='queued' 不命中即跳过）；已在跑的规划轮不打断——
+    # 其收割因 planq 已删自然作废。此前按钮 disabled={busy} 挡住了这条路。
+    try:
+        with db_mod.conn() as c:
+            pq_tid = json.loads(db_mod.kv_get(c, f"planq:{sid}") or "{}").get("tid")
+    except (ValueError, TypeError, AttributeError):
+        pq_tid = None
     with db_mod.conn() as c:
         db_mod.kv_del(c, f"plan:{sid}")
         db_mod.kv_del(c, f"planq:{sid}")
+    if pq_tid:
+        with db_mod.conn() as c:
+            pq_turn = db_mod.get_turn(c, pq_tid)
+        if pq_turn is not None and pq_turn["status"] == "queued":
+            await _ENG.stop_turn(pq_tid)
     if action == "abort":
         _ENG.publish(sid, "plan_decided", {"action": "abort"})
         return {"ok": True, "action": "abort"}

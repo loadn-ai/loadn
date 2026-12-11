@@ -273,6 +273,54 @@ async def test_decide_answers_options_and_defaults(client, eng):
     await _wait_turn_done(sid3)
 
 
+async def test_decide_invalidates_queued_plan_round(client, eng):
+    """裁决作废排队中的规划轮（2026-12-11「按钮无法点击」批）：planq 指向的 queued
+    turn → stopped（否则开跑时 planq 已删，会被当普通轮执行原始消息——用户贴的
+    卡片文字/修订意见被当任务跑）；running 的规划轮不打断（其收割因 planq 已删
+    自然作废）。此前前端 disabled={busy} 挡住了这条路，按钮放开后必须后端兜底。"""
+    plan = {"goal": "g", "steps": ["做"], "files": [], "risks": [], "questions": [],
+            "task": "t", "turn_id": 1, "revision": 1}
+    # ① 排队中的规划轮 → stopped
+    sid = await _mk_session(client)
+    with db_mod.conn() as c:
+        qtid = db_mod.create_turn(c, session_id=sid, status="queued", mode="foreground")
+        db_mod.kv_set(c, f"planq:{sid}", json.dumps({"tid": qtid, "task": "贴的卡片文字"}))
+        db_mod.kv_set(c, f"plan:{sid}", json.dumps(plan, ensure_ascii=False))
+    stopped_evt = asyncio.Event()
+    from loadn_webui.engine import ENGINE  # 路由用的全局实例（eng fixture 是独立实例）
+    unsub = ENGINE.subscribe(sid)
+
+    async def _watch():
+        while True:
+            _, typ, data = await unsub.get()
+            if typ == "turn_stopped" and data.get("turn_id") == qtid:
+                stopped_evt.set(); return
+    watcher = asyncio.create_task(_watch())
+    r = await client.post(f"/api/sessions/{sid}/plan/decide", json={"action": "approve"})
+    assert r.status_code == 200
+    with db_mod.conn() as c:
+        assert db_mod.get_turn(c, qtid)["status"] == "stopped"      # 不会被当普通轮跑
+        assert db_mod.kv_get(c, f"planq:{sid}") is None
+    await asyncio.wait_for(stopped_evt.wait(), 5)                   # 前端能收到 stopped 刷新
+    watcher.cancel(); ENGINE.unsubscribe(sid, unsub)
+    await _wait_turn_done(sid)                                      # 只剩批准的执行轮
+
+    # ② running 的规划轮不打断，但 planq 清掉 → 其收割作废
+    sid2 = await _mk_session(client)
+    with db_mod.conn() as c:
+        rtid = db_mod.create_turn(c, session_id=sid2, status="running", mode="foreground")
+        db_mod.kv_set(c, f"planq:{sid2}", json.dumps({"tid": rtid, "task": "修订意见"}))
+        db_mod.kv_set(c, f"plan:{sid2}", json.dumps(plan, ensure_ascii=False))
+    r = await client.post(f"/api/sessions/{sid2}/plan/decide", json={"action": "abort"})
+    assert r.status_code == 200
+    with db_mod.conn() as c:
+        assert db_mod.get_turn(c, rtid)["status"] == "running"      # 不打断
+        assert db_mod.kv_get(c, f"planq:{sid2}") is None            # 收割必作废
+        db_mod.update_turn(c, rtid, status="done")                  # 测试收尾
+    # abort 不投执行轮；无残留
+    await _wait_turn_done(sid2, min_turns=1)
+
+
 async def test_harvest_plan_block_and_fallback(client, eng):
     """收割：plan 块解析落 kv+SSE；无块 fallback 卡（raw 摘要可见不静默丢）。"""
     sid = await _mk_session(client)
