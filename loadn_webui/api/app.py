@@ -7,7 +7,11 @@ W0（2026-09-22，T1 零点击 RCE 链修复）：
 - 管理面（skills/skillhub/tools/settings/schedules 非 GET）独立 X-Workdaddy-Admin
   头，无宽限立即 enforce——跨域简单请求带不了自定义头，天然免疫 CSRF；
 - /docs、/openapi.json、/redoc 纳入认证；
-- frontend/dist 存在则挂 SPA（非 /api 404 → index.html fallback）。
+- frontend/dist 存在则挂 SPA（非 /api 404 → index.html fallback）。白标缝两条：
+  前端目录可显式覆盖（server.frontend_dist / LOADN_WEBUI_FRONTEND_DIST，
+  `_resolve_dist`——显式指定即不回落上游 UI）；entry point 组
+  ``loadn.webui.routers`` 的第三方路由晚于全部内建路由、早于 SPA fallback
+  挂载（`load_entrypoint_routers`，范式同 engines 的 entry point 注册表）。
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ from datetime import UTC
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from ..claude_runner import reap_orphans
@@ -394,16 +398,36 @@ async def sse_events(sid: str, request: Request):
 
 
 # ---------------------------------------------------------------- 静态前端（SPA）
-_DIST = PATHS["frontend_dist"]
-# wheel 安装形态（pip install "loadn[webui]"）：前端随包走——源码树
-# CODE_ROOT/ui/dist 优先（开发者 npm run build 的新鲜产物/生产 release
-# 树同此命中，行为不变），包内 loadn_webui/frontend/dist 回落（v0.7.38
-# 起打包，PyPI 用户开箱有 UI）。两处皆无才 api-only。
-if not (_DIST / "index.html").exists():
+def _resolve_dist(override: str | None = None, default: Path | None = None,
+                  bundled: Path | None = None) -> Path:
+    """前端产物目录解析（白标缝，tests/test_whitelabel_seams.py 对赌）。
+
+    override = 显式指定（server.frontend_dist / env LOADN_WEBUI_FRONTEND_DIST，
+    config 加载期已规范化为绝对路径）：**只认它**——目录暂缺 index.html 也不
+    回落上游 UI（发行版配错路径宁可 api-only，不可露出上游品牌界面）。
+    index()/spa_fallback 每请求现查 index.html，目录后到的构建产物免重启生效。
+    未覆盖：源码树 CODE_ROOT/ui/dist（PATHS["frontend_dist"]）优先 → 包内
+    loadn_webui/frontend/dist 回落（wheel 形态 PyPI 用户开箱有 UI）→ 两处皆无
+    才 api-only。default/bundled 参数仅供测试注入落点（缺省=真实位置）。
+    """
+    if override:
+        p = Path(override)
+        if not (p / "index.html").exists():
+            log.warning("[白标] server.frontend_dist=%s 下无 index.html——api-only"
+                        "（显式覆盖不回落上游 UI；构建产物就位后免重启生效）", p)
+        return p
+    dist = default if default is not None else PATHS["frontend_dist"]
+    if (dist / "index.html").exists():
+        return dist
     # app.py 位于 loadn_webui/api/ 子包——包根需两级 parent
-    _bundled = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-    if (_bundled / "index.html").exists():
-        _DIST = _bundled
+    pkg_bundled = bundled if bundled is not None else (
+        Path(__file__).resolve().parent.parent / "frontend" / "dist")
+    if (pkg_bundled / "index.html").exists():
+        return pkg_bundled
+    return dist
+
+
+_DIST = _resolve_dist(CONFIG.server.frontend_dist)
 
 
 @app.get("/")
@@ -416,6 +440,55 @@ async def index():
                         # 与 dist 分支同语义：未构建落点也不可被代理缓存
                         # （构建部署后切换不落灰；/assets 404 门同款 no-store）
                         headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- 第三方路由（白标缝）
+# entry point 组 ``loadn.webui.routers``：发行版/第三方包在自身 pyproject 声明
+#     [project.entry-points."loadn.webui.routers"]
+#     quantman = "quantman_web.api:router"      # APIRouter 实例或零参 callable
+# 平台装配期挂载，范式同 engines/__init__.py 的 load_entrypoint_engines：单项
+# 加载失败只告警、不炸平台。**位置契约**：晚于全部内建路由（含 GET /——同名
+# 遮蔽不了内建面，内建行为不因装了第三方包而变），早于下方 spa_fallback
+# （通配兜底按注册序匹配，晚于它注册的路由永远匹配不到）。中间件栈（Host
+# 白名单 / token 认证 / gzip）对第三方路由同样生效：挂 /api 下即受 token 门
+# 管辖；挂在 /api 外的公开面须自带凭证（同 /share、/hooks 先例）。
+ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.routers"
+
+
+def load_entrypoint_routers(target: FastAPI | None = None) -> list[str]:
+    """第三方路由挂载：include entry point 组 ``loadn.webui.routers`` 的 APIRouter。
+
+    值须是 APIRouter 实例（或返回它的零参 callable）。返回成功挂载的 entry
+    point 名；非 APIRouter / 加载异常只告警跳过（第三方代码不该能挡住启动）。
+    target 缺省=本模块 app（测试可传独立 FastAPI 实例，不动全局路由表）。
+    """
+    import warnings
+    from importlib.metadata import entry_points
+    app_target = target if target is not None else app
+    loaded: list[str] = []
+    try:
+        eps = entry_points(group=ROUTERS_ENTRYPOINT_GROUP)
+    except Exception:                      # noqa: BLE001 — 老 Python 兼容
+        return loaded
+    for ep in eps:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                obj = ep.load()
+            router = obj() if callable(obj) and not isinstance(obj, APIRouter) else obj
+            if isinstance(router, APIRouter):
+                app_target.include_router(router)
+                loaded.append(ep.name)
+                log.info("第三方路由挂载：%s (%s) routes=%d",
+                         ep.name, ep.value, len(router.routes))
+            else:
+                log.warning("entry point %s 不是 APIRouter，跳过", ep.name)
+        except Exception:                  # noqa: BLE001
+            log.warning("第三方路由 %s 加载失败（忽略）", ep.name, exc_info=True)
+    return loaded
+
+
+load_entrypoint_routers()   # import 即挂载（须早于下方 spa_fallback，见上）
 
 
 @app.get("/{full_path:path}")

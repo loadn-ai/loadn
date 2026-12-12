@@ -429,6 +429,12 @@ TARGET_TESTS: dict[str, list[str]] = {
     "loadn_webui/config.py": [
         "tests/test_security_knobs.py",
         "tests/test_settings_admin.py",
+        "tests/test_whitelabel_seams.py",
+    ],
+    # 白标缝批（2026-12-12）——app.py 此前映射缺席；frontend_dist 解析/路由 entry point 挂载
+    "loadn_webui/api/app.py": [
+        "tests/test_whitelabel_seams.py",
+        "tests/test_w0_security.py",
     ],
     "loadn_webui/backup.py": [
         "tests/test_backup.py",

@@ -42,7 +42,9 @@ PATHS = {
     # 定义拴数据根则代码更新到不了生产，宪法安全章节实际丢了）
     # 注意这里是**默认路径**，运行时用 behavior_dirs() 搜索（下文）
     "skills": ROOT / "skills",
-    # 前端是代码工件（随 monorepo 走），不是数据——用代码根而非数据根
+    # 前端是代码工件（随 monorepo 走），不是数据——用代码根而非数据根。
+    # 这是**默认路径**：白标覆盖（server.frontend_dist / env
+    # LOADN_WEBUI_FRONTEND_DIST）在本模块尾部 CONFIG 加载后写回这一键
     "frontend_dist": CODE_ROOT / "ui" / "dist",
 }
 
@@ -109,6 +111,12 @@ class ServerConfig:
     # 机生 token（var/server_token）自动生成/启用起 14 天宽限——宽限内无凭证
     # 请求放行+显著告警，给用户时间把 token 配进前端；人配 server.token 无宽限。
     token_grace_until: float = 0.0
+    # 白标缝（发行版换前端）：显式指定前端构建产物目录（绝对路径，~ 可）。
+    # 空 = 未覆盖（代码根 ui/dist → 包内 loadn_webui/frontend/dist 回落）。
+    # env LOADN_WEBUI_FRONTEND_DIST 同义且优先。**显式指定后不再回落上游 UI**：
+    # 目录暂缺 index.html 即 api-only——发行版配错路径宁可没界面，不可露出
+    # 上游品牌界面。启动期一次定死（同 host/port，改后重启生效）。
+    frontend_dist: str | None = None
 
 
 @dataclass
@@ -789,12 +797,49 @@ def load_config() -> Config:
     env_bin = os.environ.get("LOADN_CLAUDE_BIN")
     if env_bin:
         cfg.claude.claude_bin = env_bin
+    # 白标缝：前端目录覆盖（env > yaml，同 LOADN_CLAUDE_BIN 语义）；规范化后
+    # 写回——空/空白归一为 None（env 空白=未设置，回落 yaml 值；两者皆空=未
+    # 覆盖），相对路径/非字符串拒绝启动
+    cfg.server.frontend_dist = (
+        _norm_frontend_dist(os.environ.get("LOADN_WEBUI_FRONTEND_DIST"))
+        or _norm_frontend_dist(cfg.server.frontend_dist))
     # 统一资源模型 v3：预置集成补种（一次性）+ 锚字段投影（每次启动）
     ensure_preset_services(cfg)
     return cfg
 
 
+def _norm_frontend_dist(v: object) -> str | None:
+    """server.frontend_dist 规范化：空/空白=None（未覆盖）；否则须为字符串
+    绝对路径（~ 展开）。相对路径依赖进程 cwd（systemd WorkingDirectory/
+    启动目录各异）——行为不可预测，按本仓笔误纪律拒绝启动而非静默解析。"""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise ValueError(f"server.frontend_dist={v!r} 需为字符串路径"
+                         "（config.yaml / LOADN_WEBUI_FRONTEND_DIST）——拒绝启动")
+    s = os.path.expanduser(v.strip())
+    if not s:
+        return None
+    if not os.path.isabs(s):
+        raise ValueError(f"server.frontend_dist={v!r} 须为绝对路径（相对路径随"
+                         "进程 cwd 漂移；config.yaml / "
+                         "LOADN_WEBUI_FRONTEND_DIST）——拒绝启动")
+    return s
+
+
+def frontend_dist_path(cfg: Config | None = None) -> Path:
+    """前端产物目录解析：server.frontend_dist（已规范化）覆盖 > 代码根默认
+    ui/dist。包内 loadn_webui/frontend/dist 的回落只在**未覆盖**时由 app.py
+    装配 SPA 叠加（显式覆盖不回落，见 ServerConfig.frontend_dist 注释）。"""
+    override = (cfg if cfg is not None else CONFIG).server.frontend_dist
+    return Path(override) if override else CODE_ROOT / "ui" / "dist"
+
+
 CONFIG = load_config()
+
+# 白标缝：显式覆盖写回 PATHS（app.py 装配 SPA 时读 CONFIG.server.frontend_dist
+# 判「是否显式覆盖」；PATHS 这一键是生效目录的单一事实源，CLI/诊断同读）
+PATHS["frontend_dist"] = frontend_dist_path(CONFIG)
 
 
 TOKEN_GRACE_DAYS = 14.0

@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+- **白标缝两条：前端目录可覆盖 + 第三方路由 entry point（2026-12-12，下游发行版不改源码换 UI / 挂自有 API 的硬前提）**。
+  - `server.frontend_dist`（env `LOADN_WEBUI_FRONTEND_DIST` 同义且优先）：显式指定前端构建产物目录
+    （须绝对路径，`~` 可；相对路径/非字符串拒绝启动；空串/空白=未覆盖）。**显式指定即不回落上游
+    UI**——目录暂缺 `index.html` 时 `GET /` 回 api-only、深链 404，发行版路径配错宁可没界面也不露出
+    上游品牌界面（此前解析链只有「源码树 ui/dist → 包内 frontend/dist 回落」一途，表达不了「别用
+    你的」）。未覆盖时默认解析链逐环不变；构建产物后到免重启（路由每请求现查 index.html）。
+  - entry point 组 `loadn.webui.routers`：外部包声明 `APIRouter`（实例或零参 callable），平台装配期
+    `load_entrypoint_routers` include——晚于全部内建路由（同名遮蔽不了内建面，含 `GET /`）、早于
+    SPA 通配兜底（晚于它注册永远打不到）；范式同引擎注册表（坏 entry point / 非 APIRouter 只告警
+    跳过，一个坏包不挡住别的包）。中间件栈照管：`/api` 下受 token 门与 Host 白名单，`/api` 外
+    公开面须自带凭证。
+  - 对赌 `tests/test_whitelabel_seams.py`（两缝各含正/反：空白值不得变 cwd、相对路径拒启、覆盖缺
+    产物不回落、坏包跳过、遮蔽不了内建、第三方路由无凭证 401；接线级用例走子进程真装配）；
+    窄集突变 15/15 杀伤。docs/EXTENDING.md §1b/§1c、docs/CONFIG.md 同步。
+
 - **修复（多用户隔离）：SSE 事件流补属主校验（2026-12-12，盘点多用户能力时双用户实测抓出）**。
   `GET /api/sessions/{sid}/events` 此前只判断「会话存在」——任何已登录的普通用户拿到别人的
   会话 id（形如 `20261211_1338-72e7`，截图/分享链接里就有）即可订阅其实时输出（思考、工具

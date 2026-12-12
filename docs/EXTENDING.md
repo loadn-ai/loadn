@@ -5,7 +5,9 @@
 
 | 想定制什么 | 途径 | 章节 |
 |---|---|---|
-| 换/加编码引擎 | entry point 包 | §1 |
+| 换/加编码引擎 | entry point 包 `loadn.webui.engines` | §1 |
+| 加 HTTP 路由面（发行版自有 API） | entry point 包 `loadn.webui.routers` | §1b |
+| 换前端（白标发行版） | `server.frontend_dist` / env `LOADN_WEBUI_FRONTEND_DIST` | §1c |
 | 换 LLM 供应商 | 引擎 config.json / env | §2 |
 | 给 AI 加技能 | SKILL.md | §3 |
 | 接外部工具服务 | MCP server | §4 |
@@ -48,6 +50,61 @@ myagent = "myagent.loadn_spec:SPEC"     # EngineSpec 实例或零参 callable
 
 契约细节（事件形状/退出码/心跳/会话锁语义）以 docs/PROTOCOL.md v1 为准，
 tests/contract/ 有对赌用例——第三方引擎建议在自己仓库里跑这套契约。
+
+## 1b. 加一个 HTTP 路由面（发行版自有 API：entry point `loadn.webui.routers`）
+
+平台 Web 面（`loadn_webui/api/app.py` 的 FastAPI 装配）同样插件化：外部包把自己的
+`APIRouter` 声明成 entry point，零侵入挂进平台——范式与 §1 的引擎注册表同构
+（`load_entrypoint_routers` ↔ `load_entrypoint_engines`）：
+
+```toml
+# 你的包 pyproject.toml
+[project.entry-points."loadn.webui.routers"]
+mydist = "mydist_web.api:router"        # APIRouter 实例或返回它的零参 callable
+```
+
+`pip install` 后平台启动装配期自动 include。契约（`tests/test_whitelabel_seams.py` 对赌）：
+
+- **位置**：晚于全部内建路由（含 `GET /`），早于 SPA 通配兜底
+  （`/{full_path:path}`，按注册序匹配——晚于它注册的路由永远打不到）。所以第三方
+  路由**只新增、不遮蔽**：同名路径内建先匹配；要改内建接口/工具/事件的行为走 §9
+  的 `loadn.ext`（或提 PR），这条缝不提供覆盖。
+- **安全面不变**：中间件栈（Host 白名单 / token 认证 / gzip）对第三方路由同样生效
+  ——挂在 `/api/…` 下即受 token 门与管理面 admin 头管辖；挂在 `/api` 外的公开
+  路径**不受认证保护，须自带凭证**（同 `/share/<token>`、`/hooks/<token>` 先例）。
+- **失败语义**：entry point 加载异常、或值不是 `APIRouter`（普通函数/字典/None）
+  只告警跳过，不炸平台；一个坏包不挡住别的包。坏包的表现是该路由面静默缺席
+  ——启动日志找 `第三方路由 … 加载失败（忽略）` / `不是 APIRouter，跳过`。
+
+## 1c. 换前端（白标发行版：`server.frontend_dist`）
+
+下游发行版用自己的前端构建产物替换平台 UI，不改代码、不重打包 loadn：
+
+```yaml
+server:
+  frontend_dist: /opt/your-distro/ui/dist  # 绝对路径（~ 可）；目录须含 index.html
+```
+
+env `LOADN_WEBUI_FRONTEND_DIST` 同义且**优先**（容器/systemd 单元里注入，免改
+yaml；空白=未设置）。解析链：`loadn_webui/config.py` 加载期规范化（空→未覆盖）
+→ `PATHS["frontend_dist"]` → `app.py` `_resolve_dist` 在装配期定死生效目录。
+
+| 情形 | 生效目录 |
+|---|---|
+| 未设置（空串/空白/裸键） | 代码根 `ui/dist` → 包内 `loadn_webui/frontend/dist` 回落 → 皆无则 api-only（存量行为不变） |
+| 显式指定，含 `index.html` | 该目录——`/`、SPA 深链回落、`/assets/*` 静态文件都从它出 |
+| 显式指定，缺 `index.html` | **仍是该目录 → api-only**，**不回落上游 UI** |
+
+- **不回落是硬语义**：发行版路径配错/产物没建出来时宁可没界面（`GET /` 回
+  `{"status": "api-only"}`、深链 404），也不露出上游品牌界面。构建产物后到无需
+  重启（路由每请求现查 `index.html`）。
+- **须绝对路径**：相对路径随进程 cwd 漂移（systemd `WorkingDirectory`、启动目录
+  各异），按本仓笔误纪律**拒绝启动**；空值=未覆盖，不会被当成 cwd 当静态根。
+- 属启动期配置，改后重启生效（同 `host`/`port`）。
+
+**发行版最小配方**（不改 loadn 源码）：§1c 换前端 + §1b 挂自有 API + 数据根/环境
+变量覆盖行为资产（§3 `LOADN_SKILLS_EXTRA`、§6 profiles、§7 prompts）+ §1 引擎按需；
+品牌文案随前端产物走，平台不内置任何发行版专名。
 
 ## 2. 换 LLM 供应商（引擎侧）
 
