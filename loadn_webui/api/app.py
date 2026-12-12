@@ -26,7 +26,6 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from .. import db as db_mod
 from ..claude_runner import reap_orphans
 from ..config import CONFIG, PATHS, admin_token_value, resolve_runtime_token
 from ..engine import ENGINE
@@ -386,9 +385,11 @@ app.include_router(hooks_pub_router)
 
 @app.get("/api/sessions/{sid}/events")
 async def sse_events(sid: str, request: Request):
-    with db_mod.conn() as c:
-        if db_mod.get_session(c, sid) is None:
-            return JSONResponse({"error": "session not found"}, status_code=404)
+    # 多用户：属主收口走详情/消息/live 同一道门。此前只判「会话存在」——任何登录
+    # 用户拿到会话 id（截图/分享链接里就有）即可订阅他人的实时输出（2026-12-12
+    # 双用户实测 200）。token 通道 user=None 照旧放行（CLI/存量部署语义不变）。
+    from .routes._common import _get_session_or_404
+    _get_session_or_404(sid)
     return await event_stream(sid, request)
 
 

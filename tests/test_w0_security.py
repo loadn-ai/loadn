@@ -475,3 +475,42 @@ async def test_admin_read_plane_token_channel_unchanged(client, monkeypatch):
     monkeypatch.setattr(ua, "session_user", lambda _c: None)
     r = await client.get("/api/admin/vault")   # client 默认带 token+admin 头
     assert r.status_code == 200
+
+
+# ---------------------------------------------------------------- SSE 属主收口（多用户）
+# /sessions/{sid}/events 是流式响应，详情/消息/live 那套 _get_session_or_404
+# 没覆盖到它——2026-12-12 双用户实测：普通用户拿到别人的会话 id 即可订阅其
+# 实时输出（思考/工具参数与结果/正文）。会话 id 形如 20261211_1338-72e7，
+# 截图与分享链接里就有。
+
+async def _sse_status(client, sid: str) -> int:
+    tk = (await client.get("/api/sse-ticket")).json()["ticket"]
+    async with client.stream("GET", f"/api/sessions/{sid}/events?ticket={tk}") as s:
+        return s.status_code
+
+
+async def test_sse_events_owner_scoped(client, monkeypatch):
+    """>>> 否定路径对赌：普通 cookie 用户订阅他人/无主会话的事件流 → 404；
+    属主本人、admin、token 通道 → 200（通道语义不变）。"""
+    from loadn_webui.security import userauth as ua
+    u7 = {"id": 7, "role": "user", "username": "u7"}
+    u8 = {"id": 8, "role": "user", "username": "u8"}
+    admin = {"id": 1, "role": "admin", "username": "root"}
+
+    monkeypatch.setattr(ua, "session_user", lambda _c: u7)
+    mine = (await client.post("/api/sessions", json={"title": "u7 的会话"})
+            ).json()["session"]["id"]
+    monkeypatch.setattr(ua, "session_user", lambda _c: None)        # token 通道
+    legacy = (await client.post("/api/sessions", json={"title": "无主会话"})
+              ).json()["session"]["id"]
+
+    monkeypatch.setattr(ua, "session_user", lambda _c: u8)
+    assert await _sse_status(client, mine) == 404, "他人会话的事件流不得可订阅"
+    assert await _sse_status(client, legacy) == 404, "无主（legacy/管理员建的）会话同样不可订阅"
+    monkeypatch.setattr(ua, "session_user", lambda _c: u7)
+    assert await _sse_status(client, mine) == 200
+    assert await _sse_status(client, legacy) == 404                # 属主检查与详情同语义
+    monkeypatch.setattr(ua, "session_user", lambda _c: admin)
+    assert await _sse_status(client, mine) == 200
+    monkeypatch.setattr(ua, "session_user", lambda _c: None)
+    assert await _sse_status(client, legacy) == 200                 # CLI/存量部署不受影响
